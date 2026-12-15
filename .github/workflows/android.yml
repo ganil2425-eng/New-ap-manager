@@ -1,0 +1,122 @@
+# Build AP Manager APK
+name: Build AP Manager APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - name: Cache Rust dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            rust-core/target/
+          key: ${{ runner.os }}-rust-ndk-${{ hashFiles('rust-core/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-ndk-
+
+      - name: Build Rust Native Core (libap_fastcore.so)
+        run: |
+          if ! command -v cargo-ndk >/dev/null 2>&1; then
+            cargo install cargo-ndk --locked
+          fi
+          NDK_DIR=$(find "${ANDROID_HOME}/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1 || true)
+          if [ -z "$NDK_DIR" ] && [ -n "${ANDROID_NDK_HOME:-}" ]; then
+            NDK_DIR="$ANDROID_NDK_HOME"
+          fi
+          if [ -z "$NDK_DIR" ]; then
+            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865"
+            NDK_DIR="${ANDROID_HOME}/ndk/29.0.14206865"
+          fi
+          echo "Using NDK: $NDK_DIR"
+          cd rust-core
+          ANDROID_NDK_HOME="$NDK_DIR" \
+          RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
+          cargo ndk -t armeabi-v7a -t arm64-v8a -t x86 -t x86_64 --platform 23 -o ../app/src/main/jniLibs -- build --release
+
+      - name: Grant execute permission
+        run: chmod +x gradlew
+
+      - name: Patch incompatible Material attribute
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          old = "android.R.attr.colorPrimaryContainer"
+          new = "com.google.android.material.R.attr.colorPrimary"
+
+          count = 0
+          for path in Path(".").rglob("*.java"):
+              source = path.read_text()
+              updated = source.replace(old, new)
+              if updated != source:
+                  path.write_text(updated)
+                  count += source.count(old)
+                  print(f"Patched: {path}")
+
+          print(f"Total replacements: {count}")
+          PY
+
+      - name: Run Unit Tests
+        run: ./gradlew test
+
+      - name: Build APK
+        env:
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD || secrets.RELEASE_STORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS || secrets.KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD || secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleFullDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AP-Manager-APK
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+
+      - name: Publish Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mapfile -t apk_files < <(find app/build/outputs/apk -type f -name '*.apk' -print)
+          if (( ${#apk_files[@]} == 0 )); then
+            echo "No APK files were produced" >&2
+            exit 1
+          fi
+          gh release delete continuous -y --cleanup-tag || true
+          gh release create continuous "${apk_files[@]}" \
+            --title "AP Manager (Continuous Build)" \
+            --notes "Continuous build of AP Manager. All automated unit tests passed successfully."
+
+          if [[ "${{ github.ref }}" == refs/tags/stage-* ]]; then
+            STAGE_TAG="${{ github.ref_name }}"
+            gh release delete "$STAGE_TAG" -y --cleanup-tag || true
+            gh release create "$STAGE_TAG" "${apk_files[@]}" \
+              --title "AP Manager $STAGE_TAG" \
+              --notes "Automated build for $STAGE_TAG. Verified unit tests and packaging passed."
+          fi
