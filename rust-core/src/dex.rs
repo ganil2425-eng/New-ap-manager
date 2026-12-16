@@ -180,7 +180,7 @@ fn for_each_dex_in_data<F: FnMut(&str, &[u8])>(data: &[u8], mut f: F) -> Result<
                 } else if method == 8 {
                     dex_buf.clear();
                     dex_buf.reserve(uncomp_size.min(16 * 1024 * 1024));
-                    let mut dec = DeflateDecoder::new(payload);
+                    let dec = DeflateDecoder::new(payload);
                     if dec.take(64 * 1024 * 1024).read_to_end(&mut dex_buf).is_ok() {
                         f(&name, &dex_buf);
                     }
@@ -374,7 +374,7 @@ pub fn audit_apk_16kb_elf(data: &[u8]) -> Result<String, String> {
                     Some(&payload[..payload.len().min(65536)])
                 } else if method == 8 {
                     hdr_buf.clear();
-                    let mut dec = DeflateDecoder::new(payload);
+                    let dec = DeflateDecoder::new(payload);
                     if dec.take(65536).read_to_end(&mut hdr_buf).is_ok() {
                         Some(&hdr_buf)
                     } else {

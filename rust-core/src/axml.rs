@@ -101,7 +101,7 @@ pub fn read_manifest_quick(input: &[u8]) -> Result<String, String> {
                         xml_buf.extend_from_slice(payload);
                         found = Some(());
                     } else if method == 8 {
-                        let mut dec = DeflateDecoder::new(payload);
+                        let dec = DeflateDecoder::new(payload);
                         if dec.take(8 * 1024 * 1024).read_to_end(&mut xml_buf).is_ok() {
                             found = Some(());
                         }
