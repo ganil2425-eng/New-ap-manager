@@ -282,8 +282,9 @@ public final class OfflineAiStudioDialog {
                         ans = ans + "\n\n---\n\n" + OfflineReAiEngine.answerApkQuestionOffline(activeArchiveRef[0], q);
                     }
                 }
+                final String finalAns = ans;
                 AppExecutors.runOnUiIfAlive(activity, () -> {
-                    outputTv.setText(ans);
+                    outputTv.setText(finalAns);
                     refreshQuickActions.run();
                     sv.post(() -> sv.fullScroll(View.FOCUS_UP));
                 });
