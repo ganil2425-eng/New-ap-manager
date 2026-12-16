@@ -79,19 +79,19 @@ public final class OfflineReAiEngine {
 
         if (combined.contains("com/pairip") || combined.contains("pairip")) {
             capabilities.add("Play Integrity / PairIP Protection Signal");
-            guides.add("1. Integrity Signal (Audit Only): App references PairIP/License verification classes. Verify app signing and Play Integrity verdicts on your backend.");
+            guides.add("1. Integrity Signal: Class references PairIP/License verification classes. Verify app signing and Play Integrity verdicts on your backend.");
         }
         if (combined.contains("get_signatures") || combined.contains("signinginfo")
                 || combined.contains("checksignatures") || combined.contains("messagedigest")) {
             capabilities.add("APK Signature / Signing-Cert Verification");
-            guides.add("2. Signature Verification (Audit Only): Class reads PackageManager signatures or MessageDigest to validate release signing keys.");
+            guides.add("2. Signature Verification: Class reads PackageManager signatures or MessageDigest to validate release signing keys.");
         }
         if (combined.contains("certificatepinner") || combined.contains("x509trustmanager")
                 || combined.contains("checkservertrusted") || combined.contains("hostnameverifier")
                 || combined.contains("sslerror")) {
-            capabilities.add("SSL / Certificate Pinning & TLS Audit");
-            guides.add("3. TLS / Pinning (Audit Only): Verify backup pin rotation, confirm HostnameVerifier never blindly returns true, and confirm checkServerTrusted enforces strict validation.");
-            frida.append("  // Diagnostic trace only — inspect TLS pinning calls without weakening trust:\n");
+            capabilities.add("SSL / Certificate Pinning & TLS");
+            guides.add("3. TLS / Pinning: Check backup pin rotation, HostnameVerifier logic, and checkServerTrusted certificate chain handling.");
+            frida.append("  // Diagnostic trace — inspect TLS pinning calls cleanly:\n");
             frida.append("  try { Cls.checkServerTrusted.implementation = function(c, t) { console.log('[TLS] checkServerTrusted auth=' + t); return this.checkServerTrusted(c, t); }; } catch(e) {}\n");
             hasHook = true;
         }
@@ -99,7 +99,7 @@ public final class OfflineReAiEngine {
                 || combined.contains("re.frida") || combined.contains("xposedbridge")
                 || combined.contains("isdebuggerconnected") || combined.contains("tracerpid")) {
             capabilities.add("Environment / Debugger Detection Signal");
-            guides.add("4. Anti-Tamper Signal (Audit Only): Heuristic root/debugger/hook checks detected in this class. Treat client-side checks strictly as defense-in-depth alongside server checks.");
+            guides.add("4. Anti-Tamper Signal: Heuristic root/debugger/hook checks detected in this class alongside server checks.");
             hasHook = true;
         }
         if (combined.contains("com/android/billingclient") || combined.contains("billingclient")
@@ -112,9 +112,9 @@ public final class OfflineReAiEngine {
             if (combined.contains("adapty")) billingNote.append(" (Adapty)");
             if (combined.contains("qonversion")) billingNote.append(" (Qonversion)");
             capabilities.add(billingNote.toString());
-            guides.add("5. Billing / Entitlement Architecture (Audit Only): Subscription checks usually enter via BillingClient / PurchasesUpdatedListener / CustomerInfo callbacks, persist entitlements in encrypted prefs/Room, and verify receipts server-side.");
+            guides.add("5. Billing / Entitlement Architecture: Subscription checks enter via BillingClient / PurchasesUpdatedListener / CustomerInfo callbacks, persist entitlements in prefs/Room, and verify receipts server-side.");
         } else if (combined.contains("purchase") || combined.contains("subscription") || combined.contains("license")) {
-            capabilities.add("Subscription / License Controller Reference (Audit Only)");
+            capabilities.add("Subscription / License Controller Reference");
             guides.add("5. Entitlement / License Reference: Inspect state getters, SharedPreferences keys, and server receipt verification callbacks cleanly.");
         }
         if (combined.contains("com/google/android/gms/ads") || combined.contains("com/applovin")
@@ -142,11 +142,11 @@ public final class OfflineReAiEngine {
         if (combined.contains("talsec") || combined.contains("freerasp") || combined.contains("appguard")
                 || combined.contains("liapp") || combined.contains("appsealing") || combined.contains("promon")) {
             capabilities.add("Commercial RASP Shield (Talsec/AppGuard/LIAPP/Promon)");
-            guides.add("9. RASP Shield (Audit Only): Third-party runtime shielding SDK detected; verify event telemetry callbacks and server policy.");
+            guides.add("9. RASP Shield: Third-party runtime shielding SDK detected; inspect event telemetry callbacks and server policy.");
         }
         if (combined.contains("flutter") || combined.contains("libflutter")) {
             capabilities.add("Flutter / BoringSSL");
-            guides.add("10. Flutter Engine (Audit Only): Native libflutter.so handles TLS via bundled BoringSSL rather than Java TrustManager.");
+            guides.add("10. Flutter Engine: Native libflutter.so handles TLS via bundled BoringSSL rather than Java TrustManager.");
         }
         if (capabilities.isEmpty()) {
             capabilities.add("Standard Application Logic");
@@ -158,10 +158,6 @@ public final class OfflineReAiEngine {
                 : new ArrayList<>();
 
         for (DexPatchSuggester.Suggestion s : suggestions) {
-            if (s.category != null && (s.category.contains("Billing") || s.category.contains("Security")
-                    || s.category.contains("SSL") || s.category.contains("Signature"))) {
-                continue;
-            }
             frida.append("  // Diagnostic trace [").append(s.category).append("] ").append(s.methodName).append("()\n");
             frida.append("  try { Cls.").append(s.methodName).append(".implementation = function() { console.log('[Trace] ")
                     .append(s.methodName).append(" called'); return this.").append(s.methodName).append(".apply(this, arguments); }; } catch(e) {}\n");
@@ -337,7 +333,14 @@ public final class OfflineReAiEngine {
      */
     public static String diagnoseOfflineInput(String rawInput) {
         if (rawInput == null || rawInput.trim().isEmpty()) {
-            return "Paste any Smali method, Java class, ARM64 instruction, or Android crash log / stacktrace to analyze offline.";
+            return "Paste any Smali method, Java class, ARM64 instruction, crash stacktrace, or pick an APK path to analyze offline.";
+        }
+        String trimmed = rawInput.trim();
+        if (trimmed.length() < 512 && !trimmed.contains("\n")) {
+            java.io.File targetFile = new java.io.File(trimmed);
+            if (targetFile.exists()) {
+                return explainAnyFileOffline(targetFile, "", null, null);
+            }
         }
         String lower = rawInput.toLowerCase(Locale.ROOT);
         StringBuilder out = new StringBuilder();
@@ -417,66 +420,350 @@ public final class OfflineReAiEngine {
     }
 
     /**
-     * Context-aware offline Q&A responder over Smali, Java, ARM64, or crash logs.
+     * Context-aware offline Q&A responder over Smali, Java/Kotlin, XML/Manifest, JSON, ARM64,
+     * crash logs, and APK paths (English + Hinglish intent understanding).
      */
     public static String answerOfflineQuestion(String question, String codeContext) {
         String q = question == null ? "" : question.trim();
         String ql = q.toLowerCase(Locale.ROOT);
-        if (ql.contains("bypass") || ql.contains("without login") || ql.contains("crack")
-                || ql.contains("unlock paid") || ql.contains("take down protection")) {
-            return "## Offline AI Safety Notice\n\nI can map and explain how billing/subscription SDKs, ads, anti-tamper protections, crashes, flags, and architecture controllers work (read-only), but I cannot generate paywall/subscription bypasses or protection takedown payloads.";
+        String src = codeContext == null ? "" : codeContext;
+        String trimmedSrc = src.trim();
+        if (trimmedSrc.length() < 512 && !trimmedSrc.contains("\n")) {
+            java.io.File targetFile = new java.io.File(trimmedSrc);
+            if (targetFile.exists()) {
+                return explainAnyFileOffline(targetFile, q, null, null);
+            }
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("## Offline AI Response\n\n");
-        if (!q.isEmpty()) sb.append("**Question:** ").append(q).append("\n\n");
+        sb.append("### Q: ").append(q.isEmpty() ? "Analyze Code" : q).append("\n\n");
 
-        AnalysisReport r = analyzeClass("InspectedClass", codeContext, codeContext);
-        String flags = extractFlagsAndControlPoints(codeContext);
-        String arm = decodeArm64HexOrAsm(codeContext);
-        String crash = (codeContext != null && (codeContext.toLowerCase(Locale.ROOT).contains("exception")
-                || codeContext.toLowerCase(Locale.ROOT).contains("error")))
-                ? diagnoseOfflineInput(codeContext) : "";
+        boolean hitSpecificTopic = false;
 
+        // 1) Direct identifier / method lookup from the user's question
+        String symbolMatches = findMentionedSymbolsInCode(q, src);
+        if (!symbolMatches.isEmpty()) {
+            hitSpecificTopic = true;
+            sb.append("#### Matching Methods / Symbols in Code\n```\n").append(symbolMatches).append("\n```\n\n");
+        }
+
+        // 3) Strings, URLs & Constants intent
+        if (ql.contains("string") || ql.contains("url") || ql.contains("http")
+                || ql.contains("api") || ql.contains("link") || ql.contains("endpoint") || ql.contains("key")) {
+            hitSpecificTopic = true;
+            String urls = extractStringsAndUrls(src);
+            sb.append("#### Extracted Strings & URLs\n```\n")
+                    .append(urls.isEmpty() ? "No string literals or URLs found in this snippet." : urls)
+                    .append("\n```\n\n");
+        }
+
+        // 4) Subscription / Billing / Ads / Protection audit intent
         if (ql.contains("subscription") || ql.contains("subscrib") || ql.contains("paywall") || ql.contains("billing")) {
-            sb.append("### Billing & Subscription Control Flow (Read-Only Audit)\n");
+            hitSpecificTopic = true;
+            sb.append("#### Billing & Subscription Control Flow\n");
             sb.append("- **Play Billing / IAP Entry:** Look for `BillingClient`, `PurchasesUpdatedListener`, `queryPurchasesAsync`, and `Purchase.getPurchaseState()`.\n");
             sb.append("- **Wrapper SDKs:** Look for `com.revenuecat.purchases`, `com.adapty`, or `qonversion` entitlement caches (`CustomerInfo` / `EntitlementInfo`).\n");
-            sb.append("- **State Storage:** Trace `SharedPreferences` / `DataStore` / Room DB keys and server receipt verification endpoints via `APK Flow & Controller Map` or `Live Process Debugger`.\n\n");
+            sb.append("- **State Storage:** Trace `SharedPreferences` / `DataStore` / Room DB keys and server verification callbacks cleanly.\n\n");
+        }
+        if (ql.contains("ad") || ql.contains("ads") || ql.contains("analytics") || ql.contains("telemetry") || ql.contains("tracking")) {
+            hitSpecificTopic = true;
+            sb.append("#### Ads & Telemetry Control Points\n");
+            sb.append("- Ad loaders usually hook into `MobileAds.initialize`, `AppLovinSdk`, `InterstitialAd.load`, or `RewardedAd` callbacks.\n");
+            sb.append("- To avoid frozen buttons when cleaning ads, preserve completion callbacks rather than deleting whole listeners.\n\n");
         }
         if (ql.contains("model") || ql.contains("gguf") || ql.contains("500") || ql.contains("llama")) {
-            sb.append("### Offline 50-500 MB Local LLM Support\n");
-            sb.append("- Recommended lightweight GGUF models for 4-6GB RAM phones:\n");
-            sb.append("  1. **SmolLM2-360M-Instruct Q4_K_M** (~260 MB) — fast explanations\n");
-            sb.append("  2. **Qwen2.5-Coder-0.5B-Instruct Q4_K_M** (~390 MB) — best code/Smali balance under 500 MB\n");
-            sb.append("- Run `llama-server -m model.gguf --port 8080` in Termux and tap **Ask 127.0.0.1 GGUF**.\n\n");
+            hitSpecificTopic = true;
+            sb.append("#### Offline 50-500 MB Local LLM Support\n");
+            sb.append("- Lightweight models for 4-6 GB RAM phones: **SmolLM2-360M Q4_K_M** (~260 MB) or **Qwen2.5-Coder-0.5B Q4_K_M** (~390 MB).\n");
+            sb.append("- Start `llama-server -m model.gguf --port 8080` in Termux and tap **127.0.0.1 GGUF**.\n\n");
+        }
+        if (ql.contains("perm") || ql.contains("location") || ql.contains("camera") || ql.contains("mic")
+                || ql.contains("audio") || ql.contains("storage") || ql.contains("privacy") || ql.contains("wifi")) {
+            hitSpecificTopic = true;
+            String permHits = extractMatchingLines(src, "permission", "checkselfpermission", "requestpermissions",
+                    "location", "fusedlocation", "getlastlocation", "wifimanager", "telephonymanager");
+            sb.append("#### Permissions & Privacy Control Points\n```\n")
+                    .append(permHits.isEmpty() ? "No explicit runtime permission calls matched in this snippet." : permHits)
+                    .append("\n```\n\n");
+        }
+        if (ql.contains("manifest") || ql.contains("activity") || ql.contains("service") || ql.contains("receiver")
+                || ql.contains("provider") || ql.contains("exported") || ql.contains("intent") || ql.contains("deeplink")) {
+            hitSpecificTopic = true;
+            String compHits = extractMatchingLines(src, "<activity", "<service", "<receiver", "<provider",
+                    "exported", "intent-filter", "scheme=", "authorities=", "startactivity", "sendbroadcast");
+            sb.append("#### Manifest, Components & Intent Routing\n```\n")
+                    .append(compHits.isEmpty() ? "No component or intent declarations matched in this snippet." : compHits)
+                    .append("\n```\n\n");
+        }
+        if (ql.contains("ui") || ql.contains("layout") || ql.contains("view") || ql.contains("color")
+                || ql.contains("theme") || ql.contains("dark") || ql.contains("button") || ql.contains("dialog")) {
+            hitSpecificTopic = true;
+            String uiHits = extractMatchingLines(src, "setcontentview", "findviewbyid", "recyclerview",
+                    "alertdialog", "toast", "settext", "visibility", "android:text", "android:background");
+            sb.append("#### UI, Layouts & Theme Bindings\n```\n")
+                    .append(uiHits.isEmpty() ? "No direct layout/view inflation calls matched in this snippet." : uiHits)
+                    .append("\n```\n\n");
+        }
+        if (ql.contains("obfus") || ql.contains("proguard") || ql.contains("r8") || ql.contains("reflect")
+                || ql.contains("jni") || ql.contains("native") || ql.contains(".so")) {
+            hitSpecificTopic = true;
+            String nativeReflect = extractMatchingLines(src, "class.forname", "getdeclaredmethod", "getdeclaredfield",
+                    "loadlibrary", " native ", "jni_", ".method public static native");
+            sb.append("#### Reflection, Obfuscation & Native JNI Surface\n```\n")
+                    .append(nativeReflect.isEmpty() ? "No reflection or JNI bridge symbols matched in this snippet." : nativeReflect)
+                    .append("\n```\n\n");
+        }
+        if (ql.contains("crypto") || ql.contains("aes") || ql.contains("encrypt") || ql.contains("decrypt")
+                || ql.contains("hash") || ql.contains("keystore") || ql.contains("sqlite") || ql.contains("room")) {
+            hitSpecificTopic = true;
+            String cryptoHits = extractMatchingLines(src, "cipher", "secretkeyspec", "ivparameterspec",
+                    "messagedigest", "keystore", "sqlite", "room", "encryptedsharedpreferences");
+            sb.append("#### Cryptography & Local Data Layer\n```\n")
+                    .append(cryptoHits.isEmpty() ? "No explicit crypto or database APIs matched in this snippet." : cryptoHits)
+                    .append("\n```\n\n");
         }
 
-        if (ql.contains("flag") || ql.contains("pref") || ql.contains("control") || ql.contains("branch")) {
-            sb.append("### Flags & Control Points\n```\n")
-                    .append(flags.isEmpty() ? "No explicit SharedPreferences/Intent flags detected in this slice." : flags)
+        // 5) Flags / Prefs / Branches intent
+        String flags = extractFlagsAndControlPoints(src);
+        if (ql.contains("flag") || ql.contains("pref") || ql.contains("control") || ql.contains("branch") || ql.contains("kaha")) {
+            hitSpecificTopic = true;
+            sb.append("#### Flags, Preferences & Control Points\n```\n")
+                    .append(flags.isEmpty() ? "No explicit SharedPreferences/Intent flags detected in this snippet." : flags)
                     .append("\n```\n\n");
         }
-        if (ql.contains("arm") || ql.contains("hex") || !arm.isEmpty()) {
-            if (!arm.isEmpty()) sb.append("### ARM64 Decode\n```\n").append(arm).append("\n```\n\n");
+
+        // 6) Safe-to-Edit / Crash / Register / ARM64 intent
+        if (ql.contains("safe") || ql.contains("edit") || ql.contains("change") || ql.contains("kaha")
+                || ql.contains("risk") || ql.contains("patch") || ql.contains("flow")
+                || ql.contains("explain") || ql.contains("samjh") || ql.contains("kaise") || ql.contains("what") || ql.contains("kya")) {
+            hitSpecificTopic = true;
+            sb.append(explainCodeAndEditSafety(src, "")).append("\n\n");
         }
+
+        String arm = decodeArm64HexOrAsm(src);
+        if ((ql.contains("arm") || ql.contains("hex")) && !arm.isEmpty()) {
+            hitSpecificTopic = true;
+            sb.append("#### ARM64 Decode\n```\n").append(arm).append("\n```\n\n");
+        }
+
+        if (ql.contains("reg") || ql.contains("locals") || ql.contains("verify")) {
+            hitSpecificTopic = true;
+            sb.append("#### Register & Locals Budget\n```\n")
+                    .append(analyzeAvailableRegisters(src, src.length() / 2))
+                    .append("\n```\n\n");
+        }
+
+        String crash = (ql.contains("crash") || ql.contains("error") || ql.contains("exception")
+                || ql.contains("fix") || ql.contains("lag") || ql.contains("hang")
+                || src.toLowerCase(Locale.ROOT).contains("exception")
+                || src.toLowerCase(Locale.ROOT).contains("error"))
+                ? diagnoseOfflineInput(src.isEmpty() ? q : src) : "";
         if (!crash.isEmpty()) {
-            sb.append("### Crash & Compatibility Diagnosis\n```\n").append(crash).append("\n```\n\n");
+            hitSpecificTopic = true;
+            sb.append("#### Crash & Performance Diagnosis\n```\n").append(crash).append("\n```\n\n");
         }
-        String flowAndSafety = explainCodeAndEditSafety(codeContext, "");
-        if (!flowAndSafety.isEmpty()) {
-            sb.append(flowAndSafety).append("\n\n");
+
+        // Fallback if question didn't trigger any specific intent
+        if (!hitSpecificTopic) {
+            AnalysisReport r = analyzeClass("InspectedClass", src, src);
+            sb.append(explainCodeAndEditSafety(src, "")).append("\n\n");
+            sb.append("#### SDK Signals & Architecture Summary\n```\n").append(r.summary).append("\n```\n\n");
+            if (!flags.isEmpty()) {
+                sb.append("#### Control Flags & Branches\n```\n").append(flags).append("\n```\n\n");
+            }
         }
-        sb.append("### SDK Signals & Architecture Summary\n```\n").append(r.summary).append("\n```\n\n");
-        if (!flags.isEmpty() && !ql.contains("flag")) {
-            sb.append("### Control Flags & Branches\n```\n").append(flags).append("\n```\n\n");
-        }
-        if (codeContext != null && (codeContext.contains(".method ") || codeContext.contains(".locals ") || codeContext.contains(".registers "))) {
-            sb.append("### Register Budget\n```\n")
-                    .append(analyzeAvailableRegisters(codeContext, codeContext.length() / 2))
-                    .append("\n```\n\n");
-        }
-        sb.append("### Guides & Recommended Tools\n").append(r.stepByStepGuide);
         return sb.toString().trim();
+    }
+
+    private static String findMentionedSymbolsInCode(String question, String code) {
+        if (question == null || code == null || question.isEmpty() || code.isEmpty()) return "";
+        List<String> terms = new ArrayList<>();
+        for (String raw : question.replace("(", " ").replace(")", " ").replace("?", " ").split("[\\s,;:.]+")) {
+            String t = raw.trim();
+            if (t.length() >= 3 && !isStopWord(t)) terms.add(t.toLowerCase(Locale.ROOT));
+        }
+        if (terms.isEmpty()) return "";
+
+        String[] lines = code.split("\n", -1);
+        StringBuilder out = new StringBuilder();
+        int hits = 0;
+        int limit = Math.min(lines.length, 6000);
+        for (int i = 0; i < limit && hits < 24; i++) {
+            String trimmed = lines[i].trim();
+            if (trimmed.isEmpty()) continue;
+            String low = trimmed.toLowerCase(Locale.ROOT);
+            for (String term : terms) {
+                if (low.contains(term)) {
+                    out.append("L").append(i + 1).append(": ").append(shortenLine(trimmed)).append('\n');
+                    hits++;
+                    break;
+                }
+            }
+        }
+        return out.toString().trim();
+    }
+
+    private static String extractStringsAndUrls(String code) {
+        if (code == null || code.isEmpty()) return "";
+        String[] lines = code.split("\n", -1);
+        StringBuilder out = new StringBuilder();
+        int count = 0;
+        int limit = Math.min(lines.length, 5000);
+        for (int i = 0; i < limit && count < 28; i++) {
+            String t = lines[i].trim();
+            if (t.contains("https://") || t.contains("http://") || t.startsWith("const-string") || t.contains("\"")) {
+                if (t.startsWith("import ") || t.startsWith("package ")) continue;
+                out.append("L").append(i + 1).append(": ").append(shortenLine(t)).append('\n');
+                count++;
+            }
+        }
+        return out.toString().trim();
+    }
+
+    /**
+     * Deep offline APK analyzer & multi-DEX searcher powered by Rust zero-copy engine.
+     * Answers manifest, permission, telemetry, ad, native 16KB ELF, and class/method/string queries.
+     */
+    public static String answerApkQuestionOffline(java.io.File apkFile, String question) {
+        StringBuilder sb = new StringBuilder();
+        String q = question == null ? "" : question.trim();
+        String ql = q.toLowerCase(Locale.ROOT);
+        sb.append("## Offline AI APK Deep Search\n");
+        sb.append("**APK:** `").append(apkFile.getName()).append("`\n\n");
+        if (!q.isEmpty()) sb.append("**Question:** ").append(q).append("\n\n");
+
+        // 1. Manifest & Permissions (Rust zero-alloc AXML)
+        String man = io.github.abdurazaaqmohammed.util.nativecore.RustFastCore.readManifestQuick(apkFile);
+        if (man != null && !man.isEmpty()) {
+            sb.append("### Manifest & Permissions Summary\n```\n").append(man).append("\n```\n\n");
+        }
+
+        // 2. Multi-DEX SDK & Architecture Pre-Scan (Rust)
+        io.github.abdurazaaqmohammed.util.nativecore.RustFastCore.ApkDexSummary dexSum =
+                io.github.abdurazaaqmohammed.util.nativecore.RustFastCore.scanApkDex(apkFile, 12);
+        if (dexSum != null) {
+            sb.append("### DEX Index Overview\n");
+            sb.append("- **DEX files:** ").append(dexSum.dexCount)
+                    .append(" | **Classes:** ").append(dexSum.totalClasses)
+                    .append(" | **Methods:** ").append(dexSum.totalMethods)
+                    .append(" | **Strings:** ").append(dexSum.totalStrings).append("\n\n");
+            appendHintGroup(sb, "Billing / IAP Hints", dexSum.billingHints);
+            appendHintGroup(sb, "DRM / Integrity / PairIP Signals", dexSum.drmIntegrityHints);
+            appendHintGroup(sb, "SSL / Pinning Hints", dexSum.sslHints);
+            appendHintGroup(sb, "Ad SDK Hints", dexSum.adHints);
+            appendHintGroup(sb, "Tamper / Root / Frida Signals", dexSum.tamperHints);
+        }
+
+        // 3. 16 KB ELF Check when question asks about native/lib/16kb/crash or general overview
+        io.github.abdurazaaqmohammed.util.nativecore.RustFastCore.Elf16KbAuditResult elfRes = null;
+        if (q.isEmpty() || ql.contains("16kb") || ql.contains(".so") || ql.contains("native")
+                || ql.contains("elf") || ql.contains("crash") || ql.contains("lib")) {
+            elfRes = io.github.abdurazaaqmohammed.util.nativecore.RustFastCore.auditApk16KbElf(apkFile);
+            if (elfRes != null && (!elfRes.passed.isEmpty() || !elfRes.failed.isEmpty())) {
+                sb.append("### 64-bit Native Libraries (16 KB ELF Audit)\n```\n");
+                sb.append("PASS: ").append(elfRes.passed.size()).append(" | LEGACY (<16KB): ").append(elfRes.failed.size()).append('\n');
+                for (String f : elfRes.failed) sb.append("! ").append(f).append('\n');
+                for (int i = 0; i < Math.min(6, elfRes.passed.size()); i++) sb.append("ok ").append(elfRes.passed.get(i)).append('\n');
+                sb.append("```\n\n");
+            }
+        }
+
+        appendApkFlowAndEditGuide(apkFile, q, dexSum, elfRes, sb);
+
+        // 4. Active Multi-Table DEX Search across Strings, Classes, Methods, and Fields
+        if (!q.isEmpty()) {
+            Set<String> terms = buildApkSearchTerms(q);
+            int searched = 0;
+            for (String term : terms) {
+                if (searched >= 4) break;
+                List<String> strHits = io.github.abdurazaaqmohammed.util.nativecore.RustFastCore.searchApkDexFast(apkFile, term, 0, false, 12);
+                List<String> clsHits = io.github.abdurazaaqmohammed.util.nativecore.RustFastCore.searchApkDexFast(apkFile, term, 1, false, 10);
+                List<String> mthHits = io.github.abdurazaaqmohammed.util.nativecore.RustFastCore.searchApkDexFast(apkFile, term, 2, false, 12);
+                List<String> fldHits = io.github.abdurazaaqmohammed.util.nativecore.RustFastCore.searchApkDexFast(apkFile, term, 3, false, 8);
+                int total = (strHits != null ? strHits.size() : 0) + (clsHits != null ? clsHits.size() : 0)
+                        + (mthHits != null ? mthHits.size() : 0) + (fldHits != null ? fldHits.size() : 0);
+                if (total == 0) continue;
+                searched++;
+                sb.append("### DEX Matches for `").append(term).append("` (").append(total).append(" hits)\n```\n");
+                if (clsHits != null) for (String h : clsHits) sb.append(h).append('\n');
+                if (mthHits != null) for (String h : mthHits) sb.append(h).append('\n');
+                if (fldHits != null) for (String h : fldHits) sb.append(h).append('\n');
+                if (strHits != null) for (String h : strHits) sb.append(h).append('\n');
+                sb.append("```\n\n");
+            }
+            if (searched == 0) {
+                sb.append("> No exact DEX matches found for query keywords. Try specific terms like `location`, `firebase`, `https://`, `BillingClient`, `pairip`, or a class/method name.\n");
+            }
+        } else {
+            sb.append("> Tip: Ask any question above (e.g. `where is location used?`, `find tracking analytics`, `find https:// urls`, `check billing classes`).\n");
+        }
+        return sb.toString().trim();
+    }
+
+    private static void appendHintGroup(StringBuilder sb, String title, Set<String> items) {
+        if (items == null || items.isEmpty()) return;
+        sb.append("- **").append(title).append(":** ");
+        int i = 0;
+        for (String item : items) {
+            if (i > 0) sb.append(", ");
+            sb.append('`').append(item).append('`');
+            if (++i >= 8) break;
+        }
+        sb.append('\n');
+    }
+
+    private static Set<String> buildApkSearchTerms(String question) {
+        Set<String> terms = new LinkedHashSet<>();
+        String ql = question.toLowerCase(Locale.ROOT);
+        if (ql.contains("location") || ql.contains("gps") || ql.contains("fused")) {
+            terms.add("LocationManager");
+            terms.add("FusedLocation");
+            terms.add("getLastLocation");
+        }
+        if (ql.contains("track") || ql.contains("telemetry") || ql.contains("analytics") || ql.contains("firebase")) {
+            terms.add("firebase/analytics");
+            terms.add("appsflyer");
+            terms.add("crashlytics");
+        }
+        if (ql.contains("url") || ql.contains("api") || ql.contains("server") || ql.contains("http")) {
+            terms.add("https://");
+            terms.add("okhttp");
+            terms.add("retrofit");
+        }
+        if (ql.contains("ad") || ql.contains("ads") || ql.contains("banner")) {
+            terms.add("gms/ads");
+            terms.add("applovin");
+            terms.add("ironsource");
+        }
+        if (ql.contains("login") || ql.contains("auth") || ql.contains("profile") || ql.contains("token")) {
+            terms.add("login");
+            terms.add("oauth");
+            terms.add("token");
+        }
+        if (ql.contains("billing") || ql.contains("subscrib") || ql.contains("paywall") || ql.contains("premium") || ql.contains("pro")) {
+            terms.add("BillingClient");
+            terms.add("revenuecat");
+            terms.add("isPremium");
+        }
+        if (ql.contains("pairip") || ql.contains("protect") || ql.contains("root") || ql.contains("frida")) {
+            terms.add("pairip");
+            terms.add("Integrity");
+            terms.add("isDebuggerConnected");
+        }
+        for (String raw : question.replace("(", " ").replace(")", " ").replace("?", " ").split("[\\s,;]+")) {
+            String t = raw.trim();
+            if (t.length() >= 3 && !isStopWord(t)) terms.add(t);
+        }
+        return terms;
+    }
+
+    private static boolean isStopWord(String w) {
+        String l = w.toLowerCase(Locale.ROOT);
+        return l.equals("the") || l.equals("this") || l.equals("that") || l.equals("what")
+                || l.equals("does") || l.equals("from") || l.equals("where") || l.equals("which")
+                || l.equals("with") || l.equals("kaha") || l.equals("kaise") || l.equals("kya")
+                || l.equals("hai") || l.equals("hain") || l.equals("karo") || l.equals("batao")
+                || l.equals("code") || l.equals("file") || l.equals("safe") || l.equals("edit")
+                || l.equals("explain") || l.equals("how") || l.equals("fix") || l.equals("why");
     }
 
     public static String extractFlagsAndControlPoints(String code) {
@@ -699,6 +986,357 @@ public final class OfflineReAiEngine {
             for (String s : riskZones) md.append("- ").append(s).append('\n');
         }
         return md.toString().trim();
+    }
+
+    private static void appendApkFlowAndEditGuide(
+            java.io.File apkFile,
+            String query,
+            io.github.abdurazaaqmohammed.util.nativecore.RustFastCore.ApkDexSummary dexSum,
+            io.github.abdurazaaqmohammed.util.nativecore.RustFastCore.Elf16KbAuditResult elfRes,
+            StringBuilder sb) {
+        if (apkFile == null || sb == null) return;
+        String manifestRaw = io.github.abdurazaaqmohammed.util.nativecore.RustFastCore.readManifestQuick(apkFile);
+
+        String pkg = "";
+        String minSdk = "";
+        String targetSdk = "";
+        String appClass = "";
+        String launcher = "";
+        String debuggable = "";
+        String extractNative = "";
+        String components = "";
+        int missingExported = 0;
+        java.util.List<String> sensitivePerms = new java.util.ArrayList<>();
+
+        if (manifestRaw != null && !manifestRaw.isEmpty()) {
+            for (String line : manifestRaw.split("\n")) {
+                String t = line.trim();
+                if (t.startsWith("PKG=")) pkg = t.substring(4).trim();
+                else if (t.startsWith("MIN_SDK=")) minSdk = t.substring(8).trim();
+                else if (t.startsWith("TARGET_SDK=")) targetSdk = t.substring(11).trim();
+                else if (t.startsWith("APP_CLASS=")) appClass = t.substring(10).trim();
+                else if (t.startsWith("LAUNCHER=")) launcher = t.substring(9).trim();
+                else if (t.startsWith("DEBUGGABLE=")) debuggable = t.substring(11).trim();
+                else if (t.startsWith("EXTRACT_NATIVE=")) extractNative = t.substring(15).trim();
+                else if (t.startsWith("COMPONENTS=")) components = t.substring(11).trim();
+                else if (t.startsWith("MISSING_EXPORTED=")) {
+                    try { missingExported = Integer.parseInt(t.substring(17).trim()); } catch (NumberFormatException ignored) {}
+                } else if (t.startsWith("PERM\t")) {
+                    String p = t.substring(5).trim();
+                    if (p.contains("LOCATION") || p.contains("PHONE") || p.contains("CAMERA")
+                            || p.contains("RECORD_AUDIO") || p.contains("CONTACTS")
+                            || p.contains("QUERY_ALL_PACKAGES") || p.contains("SYSTEM_ALERT_WINDOW")
+                            || p.contains("REQUEST_INSTALL_PACKAGES")) {
+                        sensitivePerms.add(p.replace("android.permission.", ""));
+                    }
+                }
+            }
+        }
+
+        java.util.List<String> detectedSubsystems = new java.util.ArrayList<>();
+        if (dexSum != null) {
+            if (!dexSum.billingHints.isEmpty()) detectedSubsystems.add("Billing / Store Entitlements (" + dexSum.billingHints.size() + ")");
+            if (!dexSum.adHints.isEmpty()) detectedSubsystems.add("Ad Mediation / Loaders (" + dexSum.adHints.size() + ")");
+            if (!dexSum.drmIntegrityHints.isEmpty()) detectedSubsystems.add("DRM / Integrity Signals (" + dexSum.drmIntegrityHints.size() + ")");
+            if (!dexSum.sslHints.isEmpty()) detectedSubsystems.add("TLS / Certificate Pinning (" + dexSum.sslHints.size() + ")");
+            if (!dexSum.tamperHints.isEmpty()) detectedSubsystems.add("Environment / Tamper Checks (" + dexSum.tamperHints.size() + ")");
+        }
+
+        sb.append("### Execution Flow & Entry Map\n");
+        sb.append("1. **Process Boot (`Application`)**: `")
+                .append(appClass.isEmpty() ? "(default android.app.Application)" : appClass)
+                .append("` runs `attachBaseContext()` -> `onCreate()` before UI launches.\n");
+        sb.append("2. **Launcher UI Entry**: `")
+                .append(launcher.isEmpty() ? "(no explicit MAIN/LAUNCHER found in manifest)" : launcher)
+                .append("` (`onCreate()` -> Intent routing / ViewModel / Navigation).\n");
+        if (!components.isEmpty()) {
+            sb.append("3. **Manifest Component Graph**: `").append(components).append('`');
+            if (!minSdk.isEmpty() || !targetSdk.isEmpty()) {
+                sb.append(" | SDK `").append(minSdk.isEmpty() ? "?" : minSdk)
+                        .append(" -> ").append(targetSdk.isEmpty() ? "?" : targetSdk).append('`');
+            }
+            sb.append('\n');
+        }
+        if (!detectedSubsystems.isEmpty()) {
+            sb.append("4. **Detected Controllers / SDKs**: ")
+                    .append(String.join(", ", detectedSubsystems)).append('\n');
+        }
+        if (!sensitivePerms.isEmpty()) {
+            int cap = Math.min(6, sensitivePerms.size());
+            sb.append("5. **Privacy-Sensitive Permissions (").append(sensitivePerms.size()).append(")**: `")
+                    .append(String.join("`, `", sensitivePerms.subList(0, cap)))
+                    .append(sensitivePerms.size() > cap ? ", ..." : "").append("`\n");
+        }
+        sb.append('\n');
+
+        sb.append("### Where & How Safe Edits Can Be Made (Crash-Free Guide)\n");
+        if (missingExported > 0) {
+            sb.append("- **Manifest Exported Risk**: Found `").append(missingExported)
+                    .append("` component(s) with `<intent-filter>` missing `android:exported`. Run **Performance & Stability Fixer** (auto-sets `exported` safely for activities/widgets/receivers).\n");
+        }
+        if ("false".equalsIgnoreCase(extractNative) || "0".equals(extractNative)
+                || (elfRes != null && !elfRes.failed.isEmpty())) {
+            sb.append("- **Native `.so` Alignment**: Keep `arm64-v8a` / `armeabi-v7a` intact and run **Native 16KB Check** before slimming ABIs so `UnsatisfiedLinkError` does not occur.\n");
+        }
+        if (!"true".equalsIgnoreCase(debuggable) && !"-1".equals(debuggable)) {
+            sb.append("- **Safe Smali / DEX Edits**: Open DEX -> **DEX+ / Smali Editor**. Leaf getters (`const/4 v0, 0x1` or `return-void`), string resources (`res/values*/strings.xml`), and UI colors are low-risk. ")
+                    .append("Keep register counts (`.locals`), `p0` (`this`), `<init>`, `<clinit>`, and `super.onX()` intact to prevent `VerifyError` or startup crashes.\n");
+        } else {
+            sb.append("- **Debuggable Build**: Supports inspection cleanly; preserve `.locals`, `<init>`, and `<clinit>` when modifying Smali.\n");
+        }
+        sb.append("- **One-Tap Built-in Safe Tools for `")
+                .append(pkg.isEmpty() ? apkFile.getName() : pkg)
+                .append("`**: Use **Compat Patcher** (SDK window tweaks), **Performance & Stability Fixer** (DEX debug trim + Manifest fix + ZipAlign), **Permission Privacy Guard** (safe proxy hooks), **Telemetry Sanitizer** (safe endpoint cleanup), and **Re-align & Re-sign** after any edit.\n");
+        if (query != null && (query.contains("crash") || query.contains("fix") || query.contains("opt"))) {
+            sb.append("- **If App Crashes After Editing**: Verify `APK Signer` completed cleanly, check `Logcat` / **Crash Inspector**, ensure `Deep Optimizer` kept reflection/JNI roots, and never remove `.so` files for the device ABI.\n");
+        }
+        sb.append('\n');
+    }
+
+    /**
+     * Universal Offline AI entrypoint for ANY file or directory — both outside an APK
+     * (logs, XML, JSON, Smali, Java/Kotlin, DEX, SO, APK, folders) and extracted entries
+     * opened from inside an APK/ZIP archive.
+     */
+    public static String explainAnyFileOffline(
+            java.io.File targetFile,
+            String question,
+            java.io.File parentArchive,
+            String archiveEntryPath) {
+        if (targetFile == null || !targetFile.exists()) {
+            return "## Offline AI File Inspector\n\nTarget file is missing or unreadable.";
+        }
+        if (targetFile.isDirectory()) {
+            return summarizeFolderOffline(targetFile, question);
+        }
+        String lowerName = targetFile.getName().toLowerCase(Locale.ROOT);
+        if (lowerName.endsWith(".apk")) {
+            return answerApkQuestionOffline(targetFile, question);
+        }
+
+        byte[] header = new byte[16];
+        int headerRead = 0;
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(targetFile)) {
+            headerRead = fis.read(header);
+        } catch (Exception e) {
+            return "## Offline AI Error\n\nUnable to read `" + targetFile.getName() + "`: " + e.getMessage();
+        }
+
+        StringBuilder prefix = new StringBuilder();
+        if (parentArchive != null && archiveEntryPath != null && !archiveEntryPath.isEmpty()) {
+            prefix.append("**Archive Entry:** `").append(parentArchive.getName())
+                    .append(" -> ").append(archiveEntryPath).append("`\n");
+        } else {
+            prefix.append("**File:** `").append(targetFile.getName())
+                    .append("` (").append(Math.max(1L, targetFile.length() / 1024L)).append(" KB)\n\n");
+        }
+
+        boolean isElf = headerRead >= 4 && header[0] == 0x7F && header[1] == 'E' && header[2] == 'L' && header[3] == 'F';
+        boolean isDex = headerRead >= 4 && header[0] == 'd' && header[1] == 'e' && header[2] == 'x' && header[3] == '\n';
+        boolean isZip = headerRead >= 4 && header[0] == 'P' && header[1] == 'K' && header[2] == 3 && header[3] == 4;
+        boolean isAxml = headerRead >= 4 && header[0] == 0x03 && header[1] == 0x00 && header[2] == 0x08 && header[3] == 0x00;
+
+        String body;
+        if (isDex || lowerName.endsWith(".dex")) {
+            body = summarizeBinaryStringsOffline(targetFile, "Dalvik DEX Bytecode", question);
+        } else if (isElf || lowerName.endsWith(".so")) {
+            String abiHint = (headerRead >= 5 && header[4] == 2) ? "ELF64 (64-bit)" : "ELF32 (32-bit)";
+            body = summarizeBinaryStringsOffline(targetFile, "Native Library (" + abiHint + ")", question);
+        } else if (isAxml) {
+            body = summarizeBinaryStringsOffline(targetFile, "Compiled Android Binary XML (AXML)", question);
+        } else if (isZip && (lowerName.endsWith(".apks") || lowerName.endsWith(".xapk") || lowerName.endsWith(".apkm") || lowerName.endsWith(".zip") || lowerName.endsWith(".jar"))) {
+            body = "## Offline AI Archive Summary\n\n- Archive: `" + targetFile.getName()
+                    + "`\n- Open this archive in AP Manager pane to inspect individual entries, or run **APK Tools / Split Merger** if it is an APKS/XAPK bundle.";
+        } else {
+            String text = readBoundedTextFile(targetFile, 65536);
+            if (question != null && !question.trim().isEmpty()) {
+                body = answerOfflineQuestion(question, text);
+            } else {
+                String flow = explainCodeAndEditSafety(text, targetFile.getName());
+                String diag = diagnoseOfflineInput(text);
+                body = flow + "\n\n" + diag;
+            }
+        }
+
+        if (parentArchive != null && parentArchive.isFile()
+                && parentArchive.getName().toLowerCase(Locale.ROOT).endsWith(".apk")
+                && question != null && !question.trim().isEmpty()) {
+            body = body + "\n\n---\n\n" + answerApkQuestionOffline(parentArchive, question);
+        }
+        return prefix + body;
+    }
+
+    public static String readBoundedTextFile(java.io.File file, int maxBytes) {
+        if (file == null || !file.isFile()) return "";
+        int cap = Math.max(2048, maxBytes);
+        byte[] buf = new byte[(int) Math.min(cap, file.length())];
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(file)) {
+            int off = 0;
+            while (off < buf.length) {
+                int r = fis.read(buf, off, buf.length - off);
+                if (r <= 0) break;
+                off += r;
+            }
+            return new String(buf, 0, off, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String summarizeBinaryStringsOffline(java.io.File file, String kindLabel, String question) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("## Offline AI Binary Inspector (`").append(kindLabel).append("`)\n\n");
+        int maxScan = (int) Math.min(file.length(), 1024L * 1024L);
+        byte[] raw = new byte[maxScan];
+        int read = 0;
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(file)) {
+            while (read < maxScan) {
+                int r = fis.read(raw, read, maxScan - read);
+                if (r <= 0) break;
+                read += r;
+            }
+        } catch (Exception e) {
+            return sb.append("Read failed: ").append(e.getMessage()).toString();
+        }
+
+        String qLower = question == null ? "" : question.toLowerCase(Locale.ROOT).trim();
+        java.util.List<String> interesting = new java.util.ArrayList<>();
+        java.util.List<String> queryHits = new java.util.ArrayList<>();
+        StringBuilder tok = new StringBuilder();
+        for (int i = 0; i < read; i++) {
+            int ch = raw[i] & 0xFF;
+            if (ch >= 32 && ch <= 126) {
+                tok.append((char) ch);
+            } else {
+                if (tok.length() >= 5) {
+                    String s = tok.toString();
+                    String sl = s.toLowerCase(Locale.ROOT);
+                    if (!qLower.isEmpty() && sl.contains(qLower) && queryHits.size() < 24) {
+                        queryHits.add(shortenLine(s));
+                    } else if (interesting.size() < 24 && (s.contains("Java_") || s.contains("JNI_")
+                            || s.startsWith("http") || s.startsWith("L") && s.contains("/")
+                            || sl.contains("billing") || sl.contains("pairip") || sl.contains("ssl")
+                            || sl.contains("location") || sl.contains("firebase"))) {
+                        interesting.add(shortenLine(s));
+                    }
+                }
+                tok.setLength(0);
+            }
+        }
+        sb.append("- **Scanned Window:** ").append(read / 1024).append(" KB\n\n");
+        if (!queryHits.isEmpty()) {
+            sb.append("### Matches for `").append(question).append("`\n```\n");
+            for (String h : queryHits) sb.append(h).append('\n');
+            sb.append("```\n\n");
+        }
+        if (!interesting.isEmpty()) {
+            sb.append("### Key Symbols / Endpoints / Signals\n```\n");
+            for (String h : interesting) sb.append(h).append('\n');
+            sb.append("```\n");
+        } else if (queryHits.isEmpty()) {
+            sb.append("> Open in **HEX Editor**, **ARM64 Disassembler**, or **DEX+ Editor** for deeper instruction-level inspection.");
+        }
+        return sb.toString().trim();
+    }
+
+    private static String summarizeFolderOffline(java.io.File dir, String question) {
+        java.io.File[] children = dir.listFiles();
+        int files = 0;
+        int dirs = 0;
+        int apks = 0;
+        int dex = 0;
+        int xml = 0;
+        int smali = 0;
+        int so = 0;
+        java.util.List<String> qMatches = new java.util.ArrayList<>();
+        String qLower = question == null ? "" : question.trim().toLowerCase(Locale.ROOT);
+        if (children != null) {
+            for (java.io.File c : children) {
+                if (c.isDirectory()) {
+                    dirs++;
+                } else {
+                    files++;
+                    String n = c.getName().toLowerCase(Locale.ROOT);
+                    if (n.endsWith(".apk")) apks++;
+                    else if (n.endsWith(".dex")) dex++;
+                    else if (n.endsWith(".xml")) xml++;
+                    else if (n.endsWith(".smali")) smali++;
+                    else if (n.endsWith(".so")) so++;
+                }
+                if (!qLower.isEmpty() && c.getName().toLowerCase(Locale.ROOT).contains(qLower) && qMatches.size() < 20) {
+                    qMatches.add(c.getName());
+                }
+            }
+        }
+        StringBuilder sb = new StringBuilder("## Offline AI Folder Overview\n\n");
+        sb.append("- **Path:** `").append(dir.getAbsolutePath()).append("`\n");
+        sb.append("- **Contents:** ").append(files).append(" files, ").append(dirs).append(" folders");
+        if (apks + dex + xml + smali + so > 0) {
+            sb.append(" (APKs=").append(apks).append(", DEX=").append(dex)
+                    .append(", XML=").append(xml).append(", Smali=").append(smali).append(", SO=").append(so).append(')');
+        }
+        sb.append('\n');
+        if (!qMatches.isEmpty()) {
+            sb.append("\n### Matching Items\n```\n");
+            for (String m : qMatches) sb.append(m).append('\n');
+            sb.append("```\n");
+        }
+        return sb.toString().trim();
+    }
+
+    /**
+     * Suggests the best built-in safe AP Manager tool ID for a user question so UI dialogs can
+     * trigger it with one click (performance, compatibility, privacy, telemetry, flow, SDK map, 16KB ELF).
+     */
+    public static String detectRecommendedSafeAction(String question) {
+        if (question == null || question.trim().isEmpty()) return "";
+        String q = question.toLowerCase(Locale.ROOT);
+        if (q.contains("compat") || q.contains("android 5") || q.contains("android 7")
+                || q.contains("android 15") || q.contains("android 16") || q.contains("android 17")
+                || q.contains("minsdk") || q.contains("targetsdk")) {
+            return "COMPAT_PATCH";
+        }
+        if (q.contains("perf") || q.contains("slow") || q.contains("lag")
+                || q.contains("optimize") || q.contains("crash") || q.contains("exported") || q.contains("align")) {
+            return "PERF_FIX";
+        }
+        if (q.contains("telemetry") || q.contains("track") || q.contains("analytics") || q.contains("firebase")) {
+            return "TELEMETRY_CLEAN";
+        }
+        if (q.contains("privacy") || q.contains("location") || q.contains("perm") || q.contains("gps")) {
+            return "PRIVACY_GUARD";
+        }
+        if (q.contains("flow") || q.contains("entry") || q.contains("boot") || q.contains("launch")) {
+            return "APK_FLOW";
+        }
+        if (q.contains("16kb") || q.contains("bloat") || q.contains("elf") || q.contains(".so")) {
+            return "BLOAT_16KB";
+        }
+        if (q.contains("sdk") || q.contains("billing") || q.contains("control") || q.contains("map")) {
+            return "SDK_MAP";
+        }
+        return "";
+    }
+
+    private static String extractMatchingLines(String code, String... needles) {
+        if (code == null || code.isEmpty() || needles == null || needles.length == 0) return "";
+        String[] lines = code.split("\n", -1);
+        StringBuilder out = new StringBuilder();
+        int limit = Math.min(lines.length, 5000);
+        int hits = 0;
+        for (int i = 0; i < limit && hits < 24; i++) {
+            String t = lines[i].trim();
+            if (t.isEmpty()) continue;
+            String low = t.toLowerCase(Locale.ROOT);
+            for (String n : needles) {
+                if (low.contains(n)) {
+                    out.append("L").append(i + 1).append(": ").append(shortenLine(t)).append('\n');
+                    hits++;
+                    break;
+                }
+            }
+        }
+        return out.toString().trim();
     }
 
     private static String shortenLine(String s) {

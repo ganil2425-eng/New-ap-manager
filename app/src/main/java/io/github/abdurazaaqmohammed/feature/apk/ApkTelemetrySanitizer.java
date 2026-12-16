@@ -138,8 +138,7 @@ public final class ApkTelemetrySanitizer {
             "adjust.com",
             "branch.io",
             "onesignal.com",
-            "appmetrica.yandex.net",
-            "graph.facebook.com"
+            "appmetrica.yandex.net"
     };
 
     private static final Set<String> TELEPHONY_BLANK_METHODS = new HashSet<>(Arrays.asList(
@@ -371,7 +370,8 @@ public final class ApkTelemetrySanitizer {
                 String str = sr.getString();
                 if (isTelemetryUrl(str)) {
                     if (mut == null) mut = new MutableMethodImplementation(impl);
-                    ImmutableStringReference sink = new ImmutableStringReference("https://127.0.0.1");
+                    // Use non-TLS unroutable sinkhole to fail fast cleanly without SSL handshake stalls
+                    ImmutableStringReference sink = new ImmutableStringReference("http://127.0.0.1:0");
                     mut.replaceInstruction(i, op == Opcode.CONST_STRING_JUMBO
                             ? new BuilderInstruction31c(Opcode.CONST_STRING_JUMBO, ori.getRegisterA(), sink)
                             : new BuilderInstruction21c(Opcode.CONST_STRING, ori.getRegisterA(), sink));
@@ -390,8 +390,10 @@ public final class ApkTelemetrySanitizer {
             String name = mr.getName();
             String ret = mr.getReturnType();
 
-            // 2a. Analytics SDK void methods (skip methods taking callbacks/listeners so UI actions never hang)
-            if (opts.stripAnalyticsSdks && "V".equals(ret) && isTrackerSdk(owner) && !hasCallbackParam(mr)) {
+            // 2a. Analytics SDK void methods (never NOP <init>/<clinit> constructors -> prevents VerifyError!)
+            if (opts.stripAnalyticsSdks && "V".equals(ret)
+                    && !"<init>".equals(name) && !"<clinit>".equals(name)
+                    && isTrackerSdk(owner) && !hasCallbackParam(mr)) {
                 if (mut == null) mut = new MutableMethodImplementation(impl);
                 mut.replaceInstruction(i, new BuilderInstruction10x(Opcode.NOP));
                 counts[0]++;
@@ -417,11 +419,10 @@ public final class ApkTelemetrySanitizer {
                 Instruction next = orig.get(i + 1);
                 if ("Lcom/google/android/gms/ads/identifier/AdvertisingIdClient$Info;".equals(owner)) {
                     if ("getId".equals(name) && next.getOpcode() == Opcode.MOVE_RESULT_OBJECT
-                            && next instanceof OneRegisterInstruction nextOri && nextOri.getRegisterA() <= 255) {
+                            && next instanceof OneRegisterInstruction nextOri) {
                         if (mut == null) mut = new MutableMethodImplementation(impl);
                         mut.replaceInstruction(i, new BuilderInstruction10x(Opcode.NOP));
-                        mut.replaceInstruction(i + 1, new BuilderInstruction21c(
-                                Opcode.CONST_STRING, nextOri.getRegisterA(), new ImmutableStringReference("")));
+                        mut.replaceInstruction(i + 1, blankStringInstruction(nextOri.getRegisterA()));
                         counts[0]++;
                     } else if ("isLimitAdTrackingEnabled".equals(name) && next.getOpcode() == Opcode.MOVE_RESULT
                             && next instanceof OneRegisterInstruction nextOri) {
@@ -433,11 +434,10 @@ public final class ApkTelemetrySanitizer {
                 } else if ("Landroid/telephony/TelephonyManager;".equals(owner)
                         && TELEPHONY_BLANK_METHODS.contains(name)
                         && next.getOpcode() == Opcode.MOVE_RESULT_OBJECT
-                        && next instanceof OneRegisterInstruction nextOri && nextOri.getRegisterA() <= 255) {
+                        && next instanceof OneRegisterInstruction nextOri) {
                     if (mut == null) mut = new MutableMethodImplementation(impl);
                     mut.replaceInstruction(i, new BuilderInstruction10x(Opcode.NOP));
-                    mut.replaceInstruction(i + 1, new BuilderInstruction21c(
-                            Opcode.CONST_STRING, nextOri.getRegisterA(), new ImmutableStringReference("")));
+                    mut.replaceInstruction(i + 1, blankStringInstruction(nextOri.getRegisterA()));
                     counts[0]++;
                 }
             }
@@ -447,6 +447,13 @@ public final class ApkTelemetrySanitizer {
         return new ImmutableMethod(
                 m.getDefiningClass(), m.getName(), m.getParameters(), m.getReturnType(),
                 m.getAccessFlags(), m.getAnnotations(), m.getHiddenApiRestrictions(), mut);
+    }
+
+    private static BuilderInstruction blankStringInstruction(int reg) {
+        ImmutableStringReference empty = new ImmutableStringReference("");
+        return reg <= 255
+                ? new BuilderInstruction21c(Opcode.CONST_STRING, reg, empty)
+                : new BuilderInstruction31c(Opcode.CONST_STRING_JUMBO, reg, empty);
     }
 
     private static BuilderInstruction constZeroInstruction(int reg, int literal) {

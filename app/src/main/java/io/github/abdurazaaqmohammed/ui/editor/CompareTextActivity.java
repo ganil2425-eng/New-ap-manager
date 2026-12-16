@@ -52,6 +52,7 @@ import io.github.abdurazaaqmohammed.ui.common.base.BaseActivity;
 import io.github.abdurazaaqmohammed.ui.common.util.PopupMenus;
 import io.github.codehasan.colorpicker.extensions.Extensions;
 import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
+import io.github.abdurazaaqmohammed.util.nativecore.RustFastCore;
 
 /**
  * Compares two text files (or zip entries) line by line. It uses the same diff
@@ -231,7 +232,17 @@ public class CompareTextActivity extends BaseActivity {
                 // in memory and was a large part of the compare time on phones.
                 textLeft = loadText(path1, isZip1, zip1);
                 textRight = loadText(path2, isZip2, zip2);
-                final List<TextDiffEngine.DiffLine> built = buildDiff();
+                List<TextDiffEngine.DiffLine> fastBuilt = null;
+                if (!isZip1 && !isZip2 && ignoreMode == TextDiffEngine.IgnoreMode.NONE && matchCase
+                        && Math.max(textLeft.lines.size(), textRight.lines.size()) > 3500
+                        && path1 != null && path2 != null) {
+                    String rustRaw = RustFastCore.diffFilesRaw(new File(path1), new File(path2), 300000);
+                    if (rustRaw != null && !rustRaw.isEmpty()) {
+                        fastBuilt = TextDiffEngine.parseRustDiff(textLeft.lines, textLeft.endsWithNewline,
+                                textRight.lines, textRight.endsWithNewline, rustRaw);
+                    }
+                }
+                final List<TextDiffEngine.DiffLine> built = fastBuilt != null ? fastBuilt : buildDiff();
                 AppExecutors.runOnUiIfAlive(CompareTextActivity.this, () -> {
                     pm.dismiss();
                     diffLines.clear();

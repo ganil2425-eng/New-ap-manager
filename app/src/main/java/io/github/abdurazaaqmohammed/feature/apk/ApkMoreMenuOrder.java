@@ -48,6 +48,7 @@ public final class ApkMoreMenuOrder {
     public static final String PAIRIP_SPLIT = "pairip_split";
     public static final String SPLIT_APK = "split_apk";
     public static final String PATCH_ADVISOR = "patch_advisor";
+    public static final String OFFLINE_AI = "offline_ai";
     public static final String APK_FLOW = "apk_flow";
     public static final String PERF_FIXER = "perf_fixer";
     public static final String PROTECTION_REMOVER = "protection_remover";
@@ -62,7 +63,7 @@ public final class ApkMoreMenuOrder {
 
     public static final String[] DEFAULT_ORDER = {
             SIGN, OPT, AAPT2_OPT, DECOMPILE, JADX_JAVA, REFACTOR, PROTECT, CLONE,
-            PATCH_ADVISOR, APK_FLOW, SDK_CONTROL_MAP, APK_BLOAT_CHECK, APK_DIFF, PERF_FIXER, PROTECTION_REMOVER, PATCH_AUDIT, DUMP_HUB, LIVE_PATCH, COMPAT_PATCH,
+            PATCH_ADVISOR, OFFLINE_AI, APK_FLOW, SDK_CONTROL_MAP, APK_BLOAT_CHECK, APK_DIFF, PERF_FIXER, PROTECTION_REMOVER, PATCH_AUDIT, DUMP_HUB, LIVE_PATCH, COMPAT_PATCH,
             ADD_TOAST, REMOVE_TOASTS, KILL_ADS, REMOVE_TELEMETRY, ENCRYPT_STRINGS, KILL_SIG, REMOVE_SIG, SIG_HEALTH, SECURITY_SCAN,
             QUICK_EDIT, MANIFEST_TOGGLES, DEBUG_MITM, PERMISSIONS, COMPONENTS, INTENT_TESTER, XPOSED_PATCH, MULTIPLEX,
             IL2CPP, PATCH_LIBS, FLUTTER, FRIDA, JIAGU, PAIRIP_SPLIT, SPLIT_APK
@@ -170,6 +171,7 @@ public final class ApkMoreMenuOrder {
             case PAIRIP_SPLIT: return context.getString(R.string.pairip_split_remove);
             case SPLIT_APK: return "APK -> APKS / APKM / XAPK";
             case PATCH_ADVISOR: return "Smart Patch Suggestions";
+            case OFFLINE_AI: return "Offline AI APK Analyzer";
             case APK_FLOW: return "APK Flow & Controller Map";
             case PERF_FIXER: return "Performance & Stability Fixer";
             case PROTECTION_REMOVER: return "Protection Remover (All-in-One)";
@@ -232,6 +234,7 @@ public final class ApkMoreMenuOrder {
             case PAIRIP_SPLIT: return R.drawable.ic_shield_24;
             case SPLIT_APK: return R.drawable.stacks_24px;
             case PATCH_ADVISOR: return R.drawable.ic_shield_24;
+            case OFFLINE_AI: return R.drawable.code_24px;
             case APK_FLOW: return R.drawable.code_24px;
             case PERF_FIXER: return R.drawable.gavel_24px;
             case PROTECTION_REMOVER: return R.drawable.ic_shield_24;
@@ -265,6 +268,7 @@ public final class ApkMoreMenuOrder {
             case QUICK_EDIT:
                 return 0xFF1E88E5; // Electric Blue: Decompile, Flow, Edit
             case PATCH_ADVISOR:
+            case OFFLINE_AI:
             case SECURITY_SCAN:
             case SIG_HEALTH:
             case PATCH_AUDIT:

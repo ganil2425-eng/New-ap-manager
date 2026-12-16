@@ -60,6 +60,7 @@ public final class OpenWithOrder {
     public static final String BUILTIN_DRAWABLE = "drawable_preview";
     public static final String BUILTIN_SIG = "sig";
     public static final String BUILTIN_DEX_COMPARE = "dex_compare";
+    public static final String BUILTIN_OFFLINE_AI = "offline_ai";
 
     private static final String PREF_FILE = "open_with_prefs";
     private static final String KEY_ORDER = "open_with_order";
@@ -96,7 +97,8 @@ public final class OpenWithOrder {
             new Option(BUILTIN_BOOT, R.string.boot_image_inspector, R.drawable.ic_disk_drive_24px),
             new Option(BUILTIN_DRAWABLE, R.string.drawable_preview, R.drawable.image_24px),
             new Option(BUILTIN_SIG, R.string.import_signature, R.drawable.lock_24px),
-            new Option(BUILTIN_DEX_COMPARE, R.string.compare_dex, R.drawable.baseline_compare_24)
+            new Option(BUILTIN_DEX_COMPARE, R.string.compare_dex, R.drawable.baseline_compare_24),
+            new Option(BUILTIN_OFFLINE_AI, R.string.offline_ai_assistant, R.drawable.code_24px)
     );
 
     private static final Map<String, Option> OPTION_MAP = new LinkedHashMap<>();

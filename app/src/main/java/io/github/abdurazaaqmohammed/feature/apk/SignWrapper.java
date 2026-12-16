@@ -1,6 +1,7 @@
 package io.github.abdurazaaqmohammed.feature.apk;
 
 import io.github.abdurazaaqmohammed.utils.ApkZipAlignUtil;
+import io.github.abdurazaaqmohammed.util.nativecore.RustFastCore;
 
 import io.github.abdurazaaqmohammed.util.io.FileUtils;
 
@@ -352,6 +353,9 @@ public class SignWrapper {
         if (parent == null) return null;
         File tmp = new File(parent, inputApk.getName() + ".align" + System.nanoTime() + ".tmp");
         try {
+            if (RustFastCore.zipAlignApk(inputApk, tmp)) {
+                return tmp;
+            }
             ApkZipAlignUtil.rebuildApk(inputApk, tmp, null, null, null, null);
             return tmp;
         } catch (Exception e) {

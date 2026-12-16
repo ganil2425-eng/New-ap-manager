@@ -262,9 +262,22 @@ public class RightMenuController {
             case RightMenuOrder.ARCHIVE_REPAIR_CHECKSUM:
                 ArchiveRepairBatchChecksum.show(activity);
                 return true;
-            case RightMenuOrder.OFFLINE_AI:
-                io.github.abdurazaaqmohammed.feature.dex.OfflineAiStudioDialog.show(activity, activity.dialogUtil);
+            case RightMenuOrder.OFFLINE_AI: {
+                java.io.File selectedTarget = null;
+                if (curAdapter instanceof MainFilesArrayAdapter) {
+                    java.util.List<Object> sel = ((MainFilesArrayAdapter) curAdapter).getSelectedFiles();
+                    if (sel != null && !sel.isEmpty() && sel.get(0) instanceof java.io.File) {
+                        selectedTarget = (java.io.File) sel.get(0);
+                    }
+                }
+                if (selectedTarget != null && selectedTarget.exists()) {
+                    io.github.abdurazaaqmohammed.feature.dex.OfflineAiStudioDialog.showForFile(
+                            activity, activity.dialogUtil, selectedTarget, selectedTarget.getName(), null, null);
+                } else {
+                    io.github.abdurazaaqmohammed.feature.dex.OfflineAiStudioDialog.show(activity, activity.dialogUtil);
+                }
                 return true;
+            }
             case RightMenuOrder.FEATURE_GUIDE:
                 io.github.abdurazaaqmohammed.feature.system.FeatureGuideDialog.show(activity, activity.dialogUtil);
                 return true;

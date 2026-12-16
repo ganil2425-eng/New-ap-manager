@@ -106,6 +106,7 @@ public class AIOverViewActivity extends BaseActivity {
     private Markwon markwon;
     private String smaliCode = "";
     private String fileTitle = "";
+    private final StringBuilder offlineChatHistory = new StringBuilder();
     private String GEMINI_API_KEY = "";
     private String GEMINI_MODEL = "gemini-2.5-flash";
     private AlertCircularProgress progressDialog;
@@ -156,10 +157,8 @@ public class AIOverViewActivity extends BaseActivity {
                         GEMINI_MODEL = SettingsFragment.getGeminiModel(AIOverViewActivity.this);
                         if (TextUtils.isEmpty(GEMINI_API_KEY)) {
                             renderMarkdown("## Online AI Not Configured\n\nNo API key found in Editor Settings.\n\n- Supported keys: **Gemini** (`AIza...`), **OpenAI** (`sk-...`), **Anthropic** (`sk-ant-...`), **Groq** (`gsk_...`), **OpenRouter** (`sk-or-...`).\n- Switch back to **Offline AI (Built-in)** tab for instant zero-network analysis.\n- Or set an API key in **Settings -> Editor Settings**.");
-                        } else if (getSharedPreferences("editor_prefs", MODE_PRIVATE).getBoolean("ai_disclaimer_accepted", false)) {
-                            runAiRequest();
                         } else {
-                            showAiDisclaimerDialog();
+                            runAiRequest();
                         }
                     }
                 }
@@ -197,11 +196,7 @@ public class AIOverViewActivity extends BaseActivity {
             aiModeTabs.selectTab(aiModeTabs.getTabAt(1));
             return;
         }
-        if (getSharedPreferences("editor_prefs", MODE_PRIVATE).getBoolean("ai_disclaimer_accepted", false)) {
-            runAiRequest();
-        } else {
-            showAiDisclaimerDialog();
-        }
+        runAiRequest();
     }
 
     private void handleFollowUpQuestion() {
@@ -213,9 +208,21 @@ public class AIOverViewActivity extends BaseActivity {
         }
         int tabPos = aiModeTabs != null ? aiModeTabs.getSelectedTabPosition() : 0;
         if (tabPos == 0) {
-            String ans = io.github.abdurazaaqmohammed.feature.dex.OfflineReAiEngine
-                    .answerOfflineQuestion(q, smaliCode);
-            renderMarkdown(ans);
+            if (aiQuestionInput != null) aiQuestionInput.setText("");
+            AppExecutors.cpu().execute(() -> {
+                String ans = io.github.abdurazaaqmohammed.feature.dex.OfflineReAiEngine
+                        .answerOfflineQuestion(q, smaliCode);
+                AppExecutors.runOnUiIfAlive(AIOverViewActivity.this, () -> {
+                    if (offlineChatHistory.length() > 0) {
+                        offlineChatHistory.append("\n\n---\n\n");
+                    }
+                    offlineChatHistory.append(ans);
+                    renderMarkdown(offlineChatHistory.toString());
+                    if (scrollView != null) {
+                        scrollView.post(() -> scrollView.fullScroll(android.view.View.FOCUS_DOWN));
+                    }
+                });
+            });
         } else {
             GEMINI_API_KEY = SettingsFragment.getChatGptApiKey(this);
             GEMINI_MODEL = SettingsFragment.getGeminiModel(this);
@@ -263,7 +270,11 @@ public class AIOverViewActivity extends BaseActivity {
             }
             md.append("> *Running 100% Offline (0 MB extra RAM). Switch to Online AI tab above or ask a follow-up question below.*");
             String rendered = md.toString();
-            AppExecutors.runOnUiIfAlive(AIOverViewActivity.this, () -> renderMarkdown(rendered));
+            AppExecutors.runOnUiIfAlive(AIOverViewActivity.this, () -> {
+                offlineChatHistory.setLength(0);
+                offlineChatHistory.append(rendered);
+                renderMarkdown(rendered);
+            });
         });
     }
 
@@ -287,19 +298,6 @@ public class AIOverViewActivity extends BaseActivity {
         } else {
             runOfflineAnalysis();
         }
-    }
-
-    private void showAiDisclaimerDialog() {
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.ai_usage_disclaimer)
-                .setMessage(R.string.ai_warning)
-                .setCancelable(false)
-                .setNegativeButton(android.R.string.cancel, (dialog, which) -> switchToOfflineTab())
-                .setPositiveButton(R.string.agree, (dialog, which) -> {
-                    getSharedPreferences("editor_prefs", MODE_PRIVATE).edit().putBoolean("ai_disclaimer_accepted", true).apply();
-                    runAiRequest();
-                })
-                .show();
     }
 
     private void showPromptEditorDialog() {

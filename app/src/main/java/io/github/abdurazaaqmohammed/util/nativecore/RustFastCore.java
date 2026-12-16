@@ -73,6 +73,18 @@ public final class RustFastCore {
 
     private static native String nativeAuditApk16KbElf(String path);
 
+    private static native String nativeBuildSmaliFlowDot(String smaliPath, String rawSmaliOrNull, String methodName);
+
+    private static native String nativeSearchApkDexFast(String path, String query, int mode, boolean matchCase, int maxHits);
+
+    private static native String nativeZipAlignApk(String srcPath, String dstPath);
+
+    private static native String nativeDupFingerprint(String path, boolean fullSha256);
+
+    private static native String nativeReadManifestQuick(String apkOrManifestPath);
+
+    private static native String nativeDiffFiles(String leftPath, String rightPath, int maxLines);
+
     /**
      * Computes MD5, SHA-1, SHA-256, SHA-512, and CRC32 in one mmap pass via Rust.
      * Returns {@code null} when native engine is unavailable or fails.
@@ -186,6 +198,94 @@ public final class RustFastCore {
                 }
             }
             return res;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Zero-copy Rust Smali Control-Flow DOT builder. Accepts either a file path or raw Smali text
+     * (when raw text is non-empty, file I/O is skipped completely). Returns {@code null} on fallback.
+     */
+    public static String buildSmaliFlowDot(String smaliFilePath, String rawSmali, String methodName) {
+        if (!LOADED || methodName == null) return null;
+        if ((smaliFilePath == null || smaliFilePath.isEmpty()) && (rawSmali == null || rawSmali.isEmpty())) {
+            return null;
+        }
+        try {
+            String raw = (rawSmali != null && !rawSmali.isEmpty()) ? rawSmali : null;
+            String p = (raw == null && smaliFilePath != null) ? smaliFilePath : null;
+            String res = nativeBuildSmaliFlowDot(p, raw, methodName);
+            return (res != null && !res.isEmpty()) ? res : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Zero-copy Rust multi-DEX binary search (mode: 0=String, 1=Class, 2=Method, 3=Field).
+     */
+    public static List<String> searchApkDexFast(File apkOrDex, String query, int mode, boolean matchCase, int maxHits) {
+        if (!LOADED || apkOrDex == null || !apkOrDex.isFile() || query == null || query.isEmpty()) {
+            return null;
+        }
+        try {
+            String raw = nativeSearchApkDexFast(apkOrDex.getAbsolutePath(), query, mode, matchCase, maxHits);
+            if (raw == null) return null;
+            if (raw.isEmpty()) return Collections.emptyList();
+            String[] lines = raw.split("\n");
+            List<String> out = new ArrayList<>(lines.length);
+            for (String l : lines) {
+                if (!l.isEmpty()) out.add(l);
+            }
+            return out;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Fast Rust zero-copy APK ZipAlign (4B resources.arsc, 16KB stored .so).
+     * Returns {@code true} on success, {@code false} to fall back to Java ApkZipAlignUtil.
+     */
+    public static boolean zipAlignApk(File srcApk, File dstApk) {
+        if (!LOADED || srcApk == null || dstApk == null || !srcApk.isFile()) return false;
+        try {
+            String res = nativeZipAlignApk(srcApk.getAbsolutePath(), dstApk.getAbsolutePath());
+            return res != null && res.startsWith("ALIGNED=");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Two-stage Rust duplicate helper: quick 16 KiB head+tail SHA-256 fingerprint ({@code fullSha256=false})
+     * or full mmap SHA-256 ({@code fullSha256=true}).
+     */
+    public static String dupFingerprint(File file, boolean fullSha256) {
+        if (!LOADED || file == null || !file.isFile()) return null;
+        try {
+            return nativeDupFingerprint(file.getAbsolutePath(), fullSha256);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** Fast Rust read-only binary AXML AndroidManifest parser (APK or AndroidManifest.xml). */
+    public static String readManifestQuick(File apkOrXml) {
+        if (!LOADED || apkOrXml == null || !apkOrXml.isFile()) return null;
+        try {
+            return nativeReadManifestQuick(apkOrXml.getAbsolutePath());
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** Fast Rust mmap file diff output lines (`E/D/I`), or {@code null} on fallback. */
+    public static String diffFilesRaw(File left, File right, int maxLines) {
+        if (!LOADED || left == null || right == null || !left.isFile() || !right.isFile()) return null;
+        try {
+            return nativeDiffFiles(left.getAbsolutePath(), right.getAbsolutePath(), maxLines);
         } catch (Throwable ignored) {
             return null;
         }

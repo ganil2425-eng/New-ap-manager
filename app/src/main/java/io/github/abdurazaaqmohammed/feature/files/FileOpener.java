@@ -430,6 +430,7 @@ public class FileOpener {
     private static final String BUILTIN_ARM64 = OpenWithOrder.BUILTIN_ARM64;
     private static final String BUILTIN_BOOT = OpenWithOrder.BUILTIN_BOOT;
     private static final String BUILTIN_DEX_COMPARE = OpenWithOrder.BUILTIN_DEX_COMPARE;
+    private static final String BUILTIN_OFFLINE_AI = OpenWithOrder.BUILTIN_OFFLINE_AI;
 
     public static boolean isCompareDiffName(String fileName) {
         if (fileName == null) return false;
@@ -633,6 +634,14 @@ public class FileOpener {
             case BUILTIN_DEX_COMPARE:
                 if (file == null) return;
                 openCompareDex(file);
+                return;
+            case BUILTIN_OFFLINE_AI:
+                if (file == null) return;
+                withReadableCopy(file, readable -> {
+                    io.github.abdurazaaqmohammed.feature.dex.OfflineAiStudioDialog.showForFile(
+                            context, dialogUtil, readable, fileName, zipFile, zipEntryPath);
+                    notifyFileOpened(readable);
+                });
                 return;
             default:
                 return;

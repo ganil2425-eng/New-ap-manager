@@ -28,6 +28,7 @@ import io.github.abdurazaaqmohammed.ui.main.MainActivity;
 import io.github.abdurazaaqmohammed.util.io.FileUtils;
 import io.github.abdurazaaqmohammed.util.io.ProgressManager;
 import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
+import io.github.abdurazaaqmohammed.util.nativecore.RustFastCore;
 import io.github.codehasan.colorpicker.extensions.Extensions;
 
 /**
@@ -99,9 +100,26 @@ public final class DuplicateFinderDialog {
             for (Map.Entry<Long, List<File>> entry : bySize.entrySet()) {
                 List<File> group = entry.getValue();
                 if (group.size() < 2) continue;
+                // Stage 2: fast 16 KiB head+tail Rust fingerprint to skip hashing non-duplicates
+                List<File> filteredGroup = group;
+                if (RustFastCore.isAvailable() && group.size() >= 2) {
+                    Map<String, List<File>> byQuick = new LinkedHashMap<>();
+                    for (File f : group) {
+                        String qfp = RustFastCore.dupFingerprint(f, false);
+                        if (qfp != null) {
+                            byQuick.computeIfAbsent(qfp, k -> new ArrayList<>()).add(f);
+                        }
+                    }
+                    filteredGroup = new ArrayList<>();
+                    for (List<File> qg : byQuick.values()) {
+                        if (qg.size() >= 2) filteredGroup.addAll(qg);
+                    }
+                    if (filteredGroup.size() < 2) continue;
+                }
                 Map<String, List<File>> byHash = new LinkedHashMap<>();
-                for (File f : group) {
-                    String hash = sha256(f);
+                for (File f : filteredGroup) {
+                    String hash = RustFastCore.dupFingerprint(f, true);
+                    if (hash == null) hash = sha256(f);
                     if (hash != null) {
                         byHash.computeIfAbsent(hash, k -> new ArrayList<>()).add(f);
                     }

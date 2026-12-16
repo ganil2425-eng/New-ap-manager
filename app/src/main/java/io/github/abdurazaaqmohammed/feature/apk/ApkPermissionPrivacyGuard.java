@@ -497,7 +497,9 @@ public final class ApkPermissionPrivacyGuard {
                 return new ImmutableMethodReference(HOOK_CLASS_DESC, "safeCheckSelfPermission",
                         Arrays.asList("Landroid/content/Context;", "Ljava/lang/String;"), "I");
             }
-            if (("Landroidx/core/content/ContextCompat;".equals(cls) || "Landroid/support/v4/content/ContextCompat;".equals(cls))
+            if (("Landroidx/core/content/ContextCompat;".equals(cls)
+                    || "Landroid/support/v4/content/ContextCompat;".equals(cls)
+                    || "Landroidx/core/content/PermissionChecker;".equals(cls))
                     && params.size() == 2
                     && "Landroid/content/Context;".equals(params.get(0).toString())
                     && "Ljava/lang/String;".equals(params.get(1).toString())) {
@@ -505,8 +507,24 @@ public final class ApkPermissionPrivacyGuard {
                         Arrays.asList("Landroid/content/Context;", "Ljava/lang/String;"), "I");
             }
         }
+        if ("enforcePermission".equals(name) && "V".equals(ret) && params.size() == 4
+                && ("Landroid/content/Context;".equals(cls) || "Landroid/content/ContextWrapper;".equals(cls) || "Landroid/app/Activity;".equals(cls))) {
+            return new ImmutableMethodReference(HOOK_CLASS_DESC, "safeEnforcePermission",
+                    Arrays.asList("Landroid/content/Context;", "Ljava/lang/String;", "I", "I", "Ljava/lang/String;"), "V");
+        }
+        if ("enforceCallingOrSelfPermission".equals(name) && "V".equals(ret) && params.size() == 2
+                && ("Landroid/content/Context;".equals(cls) || "Landroid/content/ContextWrapper;".equals(cls) || "Landroid/app/Activity;".equals(cls))) {
+            return new ImmutableMethodReference(HOOK_CLASS_DESC, "safeEnforceCallingOrSelfPermission",
+                    Arrays.asList("Landroid/content/Context;", "Ljava/lang/String;", "Ljava/lang/String;"), "V");
+        }
 
         if (!blockLoc) return null;
+
+        if ("Landroid/net/wifi/WifiManager;".equals(cls) && "getScanResults".equals(name)
+                && params.isEmpty() && "Ljava/util/List;".equals(ret)) {
+            return new ImmutableMethodReference(HOOK_CLASS_DESC, "safeWifiScanResults",
+                    Arrays.asList("Landroid/net/wifi/WifiManager;"), "Ljava/util/List;");
+        }
 
         if ("Landroid/location/LocationManager;".equals(cls)) {
             if ("isProviderEnabled".equals(name) && "Z".equals(ret) && params.size() == 1) {
@@ -530,6 +548,13 @@ public final class ApkPermissionPrivacyGuard {
                 return new ImmutableMethodReference(HOOK_CLASS_DESC, "safeRequestLocationUpdates",
                         Arrays.asList("Landroid/location/LocationManager;", "Ljava/lang/String;", "J", "F", "Landroid/location/LocationListener;", "Landroid/os/Looper;"), "V");
             }
+            if ("requestSingleUpdate".equals(name) && "V".equals(ret) && params.size() == 3
+                    && "Ljava/lang/String;".equals(params.get(0).toString())
+                    && "Landroid/location/LocationListener;".equals(params.get(1).toString())
+                    && "Landroid/os/Looper;".equals(params.get(2).toString())) {
+                return new ImmutableMethodReference(HOOK_CLASS_DESC, "safeRequestSingleUpdate",
+                        Arrays.asList("Landroid/location/LocationManager;", "Ljava/lang/String;", "Landroid/location/LocationListener;", "Landroid/os/Looper;"), "V");
+            }
         }
 
         if ("Landroid/location/Location;".equals(cls) && params.isEmpty() && "D".equals(ret)) {
@@ -543,12 +568,18 @@ public final class ApkPermissionPrivacyGuard {
             }
         }
 
-        if ("Lcom/google/android/gms/location/FusedLocationProviderClient;".equals(cls)
-                && "getLastLocation".equals(name)
-                && params.isEmpty()
-                && "Lcom/google/android/gms/tasks/Task;".equals(ret)) {
-            return new ImmutableMethodReference(HOOK_CLASS_DESC, "safeFusedLastLocation",
-                    Arrays.asList("Ljava/lang/Object;"), "Ljava/lang/Object;");
+        if ("Lcom/google/android/gms/location/FusedLocationProviderClient;".equals(cls)) {
+            if ("getLastLocation".equals(name) && params.isEmpty() && "Lcom/google/android/gms/tasks/Task;".equals(ret)) {
+                return new ImmutableMethodReference(HOOK_CLASS_DESC, "safeFusedLastLocation",
+                        Arrays.asList("Ljava/lang/Object;"), "Ljava/lang/Object;");
+            }
+            if ("requestLocationUpdates".equals(name) && params.size() == 3
+                    && "Lcom/google/android/gms/tasks/Task;".equals(ret)
+                    && "Lcom/google/android/gms/location/LocationCallback;".equals(params.get(1).toString())
+                    && "Landroid/os/Looper;".equals(params.get(2).toString())) {
+                return new ImmutableMethodReference(HOOK_CLASS_DESC, "safeFusedRequestLocationUpdates",
+                        Arrays.asList("Ljava/lang/Object;", "Ljava/lang/Object;", "Ljava/lang/Object;", "Landroid/os/Looper;"), "Ljava/lang/Object;");
+            }
         }
         return null;
     }

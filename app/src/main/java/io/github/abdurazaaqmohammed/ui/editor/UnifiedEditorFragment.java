@@ -881,6 +881,9 @@ public class UnifiedEditorFragment extends Fragment implements SmaliMethodFieldL
                     if (!isAdded() || editor == null || isClosing) return;
                     if (loadingProgress != null) loadingProgress.setVisibility(View.GONE);
                     initialContentText = smaliCode;
+                    if (smaliCode != null && smaliCode.length() > 160_000) {
+                        setLargeFileMode(true, false);
+                    }
                     editor.setText(smaliCode);
                     DexEditorActivity.EditorTab tab = dexActivity.getTabForClassName(className);
                     if (tab != null) {

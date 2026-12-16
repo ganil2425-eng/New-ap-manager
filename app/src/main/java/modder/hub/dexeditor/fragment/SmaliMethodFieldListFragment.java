@@ -41,6 +41,7 @@ import android.app.Activity;
 import android.app.Dialog;
 
 import io.github.abdurazaaqmohammed.util.io.CopyUtil;
+import io.github.abdurazaaqmohammed.util.nativecore.RustFastCore;
 import io.github.codehasan.colorpicker.extensions.Extensions;
 import modder.hub.dexeditor.views.AlertCircularProgress;
 
@@ -1518,24 +1519,38 @@ public class SmaliMethodFieldListFragment extends DialogFragment {
             });
 
             try {
-                ArrayList<String> methodList = new ArrayList<>();
-                methodList.add(methodName);
-                DrawFlowDiagram drawFlowDiagram = new DrawFlowDiagram(smaliFilePath, methodList.toArray(new String[0]));
-                drawFlowDiagram.run();
-
+                String fallbackSmali = null;
+                if (activity instanceof DexEditorActivity dexAct) {
+                    String cleaned = SmaliHelper.smali2OnlySlash(fullClassName);
+                    DexEditorActivity.EditorTab curTab = dexAct.getTabForClassName(cleaned);
+                    if (curTab != null && curTab.content != null && !curTab.content.isEmpty()) {
+                        fallbackSmali = curTab.content;
+                    }
+                }
+                String fastDot = RustFastCore.buildSmaliFlowDot(smaliFilePath, fallbackSmali, methodName);
+                if (fastDot == null) {
+                    ArrayList<String> methodList = new ArrayList<>();
+                    methodList.add(methodName);
+                    DrawFlowDiagram drawFlowDiagram = new DrawFlowDiagram(smaliFilePath, methodList.toArray(new String[0]));
+                    drawFlowDiagram.run();
+                    for (Method method : drawFlowDiagram.getClassInSmali().getMethodDict().values()) {
+                        fastDot = drawFlowDiagram.drawMethodFlowDiagram(method);
+                        if (fastDot != null && !fastDot.isEmpty()) break;
+                    }
+                }
+                final String finalDot = fastDot;
                 AppExecutors.runOnUiIfAlive(activity, () -> {
                     finished.set(true);
                     dismissProgressSafe(pd);
-
-                    for (Method method : drawFlowDiagram.getClassInSmali().getMethodDict().values()) {
-                        final String dotDiagram = drawFlowDiagram.drawMethodFlowDiagram(method);
-
-                        if (activity instanceof DexEditorActivity) {
-                            String cleanedClassName = SmaliHelper.smali2OnlySlash(fullClassName);
-                            String title = SmaliHelper.extractSimpleName(fullClassName) + "." + _getTextBefore(methodName, "(");
-                            String subtitle = "(" + _getTextAfter(methodName, "(");
-                            ((DexEditorActivity) activity).addTab(cleanedClassName, title, subtitle, dotDiagram, 2);
-                        }
+                    if (finalDot == null || finalDot.isEmpty()) {
+                        Extensions.showMessage(activity, "No instructions found for flowchart");
+                        return;
+                    }
+                    if (activity instanceof DexEditorActivity) {
+                        String cleanedClassName = SmaliHelper.smali2OnlySlash(fullClassName);
+                        String title = SmaliHelper.extractSimpleName(fullClassName) + "." + _getTextBefore(methodName, "(");
+                        String subtitle = "(" + _getTextAfter(methodName, "(");
+                        ((DexEditorActivity) activity).addTab(cleanedClassName, title, subtitle, finalDot, 2);
                     }
                 });
             } catch (final Throwable t) {

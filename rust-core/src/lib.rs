@@ -1,5 +1,9 @@
+mod axml;
 mod dex;
+mod diff;
 mod elf;
+mod smali_cfg;
+mod zip_ops;
 
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jint, jstring};
@@ -11,7 +15,7 @@ use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 use std::fmt::Write as _;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 const MAX_MMAP_BYTES: u64 = 128 * 1024 * 1024; // Avoid exhausting 32-bit address space on armeabi-v7a
@@ -239,6 +243,168 @@ pub extern "system" fn Java_io_github_abdurazaaqmohammed_util_nativecore_RustFas
     if meta.len() == 0 || meta.len() > MAX_MMAP_BYTES { return std::ptr::null_mut(); };
     let Ok(mmap) = (unsafe { Mmap::map(&file) }) else { return std::ptr::null_mut(); };
     match dex::audit_apk_16kb_elf(&mmap[..]) {
+        Ok(res) => env.new_string(&res).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut()),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_abdurazaaqmohammed_util_nativecore_RustFastCore_nativeBuildSmaliFlowDot<'local>(
+    mut env: JNIEnv<'local>,
+    _cls: JClass<'local>,
+    smali_path: JString<'local>,
+    raw_smali: JString<'local>,
+    method_name: JString<'local>,
+) -> jstring {
+    let Ok(mn) = env.get_string(&method_name) else { return std::ptr::null_mut(); };
+    let method_str = mn.to_string_lossy();
+    let res = if !raw_smali.is_null() {
+        let Ok(raw) = env.get_string(&raw_smali) else { return std::ptr::null_mut(); };
+        let s = raw.to_string_lossy();
+        smali_cfg::build_smali_flow_dot(s.as_bytes(), &method_str)
+    } else if !smali_path.is_null() {
+        let Ok(sp) = env.get_string(&smali_path) else { return std::ptr::null_mut(); };
+        let p_str = sp.to_string_lossy();
+        let Ok(file) = File::open(p_str.as_ref()) else { return std::ptr::null_mut(); };
+        let Ok(meta) = file.metadata() else { return std::ptr::null_mut(); };
+        if meta.len() == 0 || meta.len() > 32 * 1024 * 1024 { return std::ptr::null_mut(); }
+        let Ok(mmap) = (unsafe { Mmap::map(&file) }) else { return std::ptr::null_mut(); };
+        smali_cfg::build_smali_flow_dot(&mmap[..], &method_str)
+    } else {
+        return std::ptr::null_mut();
+    };
+    match res {
+        Ok(dot) => env.new_string(&dot).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut()),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_abdurazaaqmohammed_util_nativecore_RustFastCore_nativeSearchApkDexFast<'local>(
+    mut env: JNIEnv<'local>,
+    _cls: JClass<'local>,
+    path: JString<'local>,
+    query: JString<'local>,
+    mode: jint,
+    match_case: jboolean,
+    max_hits: jint,
+) -> jstring {
+    let Ok(p) = env.get_string(&path) else { return std::ptr::null_mut(); };
+    let Ok(q) = env.get_string(&query) else { return std::ptr::null_mut(); };
+    let p_str = p.to_string_lossy();
+    let q_str = q.to_string_lossy();
+    let Ok(file) = File::open(p_str.as_ref()) else { return std::ptr::null_mut(); };
+    let Ok(meta) = file.metadata() else { return std::ptr::null_mut(); };
+    if meta.len() == 0 || meta.len() > MAX_MMAP_BYTES { return std::ptr::null_mut(); }
+    let Ok(mmap) = (unsafe { Mmap::map(&file) }) else { return std::ptr::null_mut(); };
+    match dex::search_dex_or_apk_fast(&mmap[..], &q_str, mode.max(0) as u8, match_case != 0, max_hits.max(1) as usize) {
+        Ok(res) => env.new_string(&res).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut()),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_abdurazaaqmohammed_util_nativecore_RustFastCore_nativeZipAlignApk<'local>(
+    mut env: JNIEnv<'local>,
+    _cls: JClass<'local>,
+    src_path: JString<'local>,
+    dst_path: JString<'local>,
+) -> jstring {
+    let Ok(sp) = env.get_string(&src_path) else { return std::ptr::null_mut(); };
+    let Ok(dp) = env.get_string(&dst_path) else { return std::ptr::null_mut(); };
+    let src_str = sp.to_string_lossy();
+    let dst_str = dp.to_string_lossy();
+    let Ok(file) = File::open(src_str.as_ref()) else { return std::ptr::null_mut(); };
+    let Ok(meta) = file.metadata() else { return std::ptr::null_mut(); };
+    if meta.len() < 22 || meta.len() > MAX_MMAP_BYTES { return std::ptr::null_mut(); }
+    let Ok(mmap) = (unsafe { Mmap::map(&file) }) else { return std::ptr::null_mut(); };
+    match zip_ops::zipalign_apk(&mmap[..], &dst_str) {
+        Ok(res) => env.new_string(&res).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut()),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_abdurazaaqmohammed_util_nativecore_RustFastCore_nativeDupFingerprint<'local>(
+    mut env: JNIEnv<'local>,
+    _cls: JClass<'local>,
+    path: JString<'local>,
+    full_sha256: jboolean,
+) -> jstring {
+    let Ok(p) = env.get_string(&path) else { return std::ptr::null_mut(); };
+    let p_str = p.to_string_lossy();
+    let Ok(mut file) = File::open(p_str.as_ref()) else { return std::ptr::null_mut(); };
+    let Ok(meta) = file.metadata() else { return std::ptr::null_mut(); };
+    let len = meta.len();
+    if full_sha256 != 0 {
+        let mut sha256 = Sha256::new();
+        if len > 0 && len <= MAX_MMAP_BYTES {
+            if let Ok(mmap) = unsafe { Mmap::map(&file) } {
+                sha256.update(&mmap[..]);
+                return env.new_string(&to_hex(&sha256.finalize())).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut());
+            }
+        }
+        let mut buf = [0u8; 65536];
+        loop {
+            let Ok(n) = file.read(&mut buf) else { return std::ptr::null_mut(); };
+            if n == 0 { break; }
+            sha256.update(&buf[..n]);
+        }
+        return env.new_string(&to_hex(&sha256.finalize())).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut());
+    }
+    // Fast 2-point partial fingerprint: first 8 KiB + last 8 KiB + size
+    let mut sha = Sha256::new();
+    let mut head = vec![0u8; (len.min(8192)) as usize];
+    if file.read_exact(&mut head).is_err() { return std::ptr::null_mut(); }
+    sha.update(&head);
+    if len > 8192 {
+        let tail_start = len.saturating_sub(8192);
+        if file.seek(SeekFrom::Start(tail_start)).is_ok() {
+            let mut tail = vec![0u8; (len - tail_start) as usize];
+            if file.read_exact(&mut tail).is_ok() {
+                sha.update(&tail);
+            }
+        }
+    }
+    sha.update(&len.to_le_bytes());
+    env.new_string(&to_hex(&sha.finalize())).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_abdurazaaqmohammed_util_nativecore_RustFastCore_nativeReadManifestQuick<'local>(
+    mut env: JNIEnv<'local>,
+    _cls: JClass<'local>,
+    path: JString<'local>,
+) -> jstring {
+    let Ok(p) = env.get_string(&path) else { return std::ptr::null_mut(); };
+    let p_str = p.to_string_lossy();
+    let Ok(file) = File::open(p_str.as_ref()) else { return std::ptr::null_mut(); };
+    let Ok(meta) = file.metadata() else { return std::ptr::null_mut(); };
+    if meta.len() < 8 || meta.len() > MAX_MMAP_BYTES { return std::ptr::null_mut(); }
+    let Ok(mmap) = (unsafe { Mmap::map(&file) }) else { return std::ptr::null_mut(); };
+    match axml::read_manifest_quick(&mmap[..]) {
+        Ok(res) => env.new_string(&res).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut()),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_abdurazaaqmohammed_util_nativecore_RustFastCore_nativeDiffFiles<'local>(
+    mut env: JNIEnv<'local>,
+    _cls: JClass<'local>,
+    left_path: JString<'local>,
+    right_path: JString<'local>,
+    max_lines: jint,
+) -> jstring {
+    let Ok(lp) = env.get_string(&left_path) else { return std::ptr::null_mut(); };
+    let Ok(rp) = env.get_string(&right_path) else { return std::ptr::null_mut(); };
+    let Ok(lf) = File::open(lp.to_string_lossy().as_ref()) else { return std::ptr::null_mut(); };
+    let Ok(rf) = File::open(rp.to_string_lossy().as_ref()) else { return std::ptr::null_mut(); };
+    let (Ok(lm), Ok(rm)) = (lf.metadata(), rf.metadata()) else { return std::ptr::null_mut(); };
+    if lm.len() > 32 * 1024 * 1024 || rm.len() > 32 * 1024 * 1024 { return std::ptr::null_mut(); }
+    let Ok(lmap) = (unsafe { Mmap::map(&lf) }) else { return std::ptr::null_mut(); };
+    let Ok(rmap) = (unsafe { Mmap::map(&rf) }) else { return std::ptr::null_mut(); };
+    match diff::diff_byte_slices(&lmap[..], &rmap[..], max_lines.max(1000) as usize) {
         Ok(res) => env.new_string(&res).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut()),
         Err(_) => std::ptr::null_mut(),
     }

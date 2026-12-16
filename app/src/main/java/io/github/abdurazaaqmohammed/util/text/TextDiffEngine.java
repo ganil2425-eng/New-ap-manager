@@ -198,12 +198,81 @@ public final class TextDiffEngine {
                     oldNumbers[oldPos], newNumbers[newPos]));
         }
 
-        // A row can only be EQUAL when both sides agree on the line terminator.
+        return finalizeEolCheck(result, leftRaw.size(), leftEndsWithNewline, rightRaw.size(), rightEndsWithNewline);
+    }
+
+    /**
+     * Converts Rust native {@code E/D/I} line-diff output into {@link DiffLine} rows cleanly,
+     * pairing adjacent deletions and insertions into {@link DiffRow.Tag#CHANGE}.
+     */
+    public static List<DiffLine> parseRustDiff(List<String> leftRaw, boolean leftEndsWithNewline,
+                                             List<String> rightRaw, boolean rightEndsWithNewline,
+                                             String rustRaw) {
+        if (rustRaw == null || rustRaw.isEmpty()) {
+            return buildDiff(leftRaw, leftEndsWithNewline, rightRaw, rightEndsWithNewline,
+                    IgnoreMode.NONE, true);
+        }
+        List<DiffLine> result = new ArrayList<>(Math.max(leftRaw.size(), rightRaw.size()) + 16);
+        List<Integer> dels = new ArrayList<>();
+        List<Integer> ins = new ArrayList<>();
+
+        String[] lines = rustRaw.split("\n");
+        for (String line : lines) {
+            if (line.length() < 3) continue;
+            char tag = line.charAt(0);
+            if (tag == 'D') {
+                dels.add(Integer.parseInt(line.substring(2).trim()));
+            } else if (tag == 'I') {
+                ins.add(Integer.parseInt(line.substring(2).trim()));
+            } else if (tag == 'E') {
+                flushRustChanges(result, leftRaw, rightRaw, dels, ins);
+                int tab2 = line.indexOf('\t', 2);
+                if (tab2 > 2) {
+                    int o = Integer.parseInt(line.substring(2, tab2).trim());
+                    int n = Integer.parseInt(line.substring(tab2 + 1).trim());
+                    String ol = (o >= 1 && o <= leftRaw.size()) ? leftRaw.get(o - 1) : "";
+                    String nl = (n >= 1 && n <= rightRaw.size()) ? rightRaw.get(n - 1) : "";
+                    result.add(new DiffLine(DiffRow.Tag.EQUAL, ol, nl, o, n));
+                }
+            }
+        }
+        flushRustChanges(result, leftRaw, rightRaw, dels, ins);
+        return finalizeEolCheck(result, leftRaw.size(), leftEndsWithNewline, rightRaw.size(), rightEndsWithNewline);
+    }
+
+    private static void flushRustChanges(List<DiffLine> out, List<String> leftRaw, List<String> rightRaw,
+                                         List<Integer> dels, List<Integer> ins) {
+        if (dels.isEmpty() && ins.isEmpty()) return;
+        int pairCount = Math.min(dels.size(), ins.size());
+        for (int i = 0; i < pairCount; i++) {
+            int o = dels.get(i);
+            int n = ins.get(i);
+            String ol = (o >= 1 && o <= leftRaw.size()) ? leftRaw.get(o - 1) : "";
+            String nl = (n >= 1 && n <= rightRaw.size()) ? rightRaw.get(n - 1) : "";
+            out.add(new DiffLine(DiffRow.Tag.CHANGE, ol, nl, o, n));
+        }
+        for (int i = pairCount; i < dels.size(); i++) {
+            int o = dels.get(i);
+            String ol = (o >= 1 && o <= leftRaw.size()) ? leftRaw.get(o - 1) : "";
+            out.add(new DiffLine(DiffRow.Tag.DELETE, ol, "", o, 0));
+        }
+        for (int i = pairCount; i < ins.size(); i++) {
+            int n = ins.get(i);
+            String nl = (n >= 1 && n <= rightRaw.size()) ? rightRaw.get(n - 1) : "";
+            out.add(new DiffLine(DiffRow.Tag.INSERT, "", nl, 0, n));
+        }
+        dels.clear();
+        ins.clear();
+    }
+
+    private static List<DiffLine> finalizeEolCheck(List<DiffLine> result,
+                                                   int leftSize, boolean leftEndsWithNewline,
+                                                   int rightSize, boolean rightEndsWithNewline) {
         for (int i = 0; i < result.size(); i++) {
             DiffLine line = result.get(i);
             if (line.tag != DiffRow.Tag.EQUAL) continue;
-            boolean oldUnterminated = line.oldNumber == leftRaw.size() && !leftEndsWithNewline;
-            boolean newUnterminated = line.newNumber == rightRaw.size() && !rightEndsWithNewline;
+            boolean oldUnterminated = line.oldNumber == leftSize && !leftEndsWithNewline;
+            boolean newUnterminated = line.newNumber == rightSize && !rightEndsWithNewline;
             if (oldUnterminated != newUnterminated) {
                 result.set(i, new DiffLine(DiffRow.Tag.CHANGE, line.oldLine, line.newLine,
                         line.oldNumber, line.newNumber));

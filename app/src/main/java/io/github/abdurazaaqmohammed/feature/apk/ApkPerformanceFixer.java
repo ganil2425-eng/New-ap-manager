@@ -49,6 +49,7 @@ import io.github.abdurazaaqmohammed.util.io.FileUtils;
 import io.github.abdurazaaqmohammed.util.io.ProgressManager;
 import io.github.abdurazaaqmohammed.util.misc.AppExecutors;
 import io.github.abdurazaaqmohammed.util.misc.ErrorUtil;
+import io.github.abdurazaaqmohammed.util.nativecore.RustFastCore;
 import io.github.abdurazaaqmohammed.utils.ApkZipAlignUtil;
 import io.github.codehasan.colorpicker.extensions.Extensions;
 
@@ -261,22 +262,30 @@ public final class ApkPerformanceFixer {
                         }
 
                         if (opts.slimUnusedAbis) {
-                            int removedAbis = 0;
+                            java.util.List<String> abiToDrop = new java.util.ArrayList<>();
+                            int totalSo = 0;
                             for (FileHeader fh : zip.getFileHeaders()) {
                                 if (fh == null || fh.isDirectory() || fh.getFileName() == null) continue;
                                 String name = fh.getFileName();
                                 if (name.startsWith("lib/") && name.endsWith(".so")) {
+                                    totalSo++;
                                     String[] parts = name.split("/");
                                     if (parts.length >= 3) {
                                         String abi = parts[1];
                                         if (!abi.equals(primaryAbi) && !abi.equals("armeabi-v7a")) {
-                                            skip.add(name);
-                                            removedAbis++;
+                                            abiToDrop.add(name);
                                         }
                                     }
                                 }
                             }
-                            if (removedAbis > 0) note.append("Slimmed ").append(removedAbis).append(" unused .so files; ");
+                            int survivingSo = totalSo - abiToDrop.size();
+                            if (survivingSo > 0 && !abiToDrop.isEmpty()) {
+                                skip.addAll(abiToDrop);
+                                note.append("Slimmed ").append(abiToDrop.size()).append(" unused .so files (kept ")
+                                        .append(survivingSo).append("); ");
+                            } else if (totalSo > 0 && survivingSo == 0) {
+                                note.append("Kept all ").append(totalSo).append(" .so files (prevented missing-ABI crash); ");
+                            }
                         }
 
                         if (opts.trimDexDebugItems) {
@@ -293,17 +302,40 @@ public final class ApkPerformanceFixer {
                                     while ((n = is.read(buf)) != -1) fos.write(buf, 0, n);
                                 }
                                 File dexOut = new File(workDir, "trim_" + name);
-                                if (trimDexDebugMetadata(dexIn, dexOut)) {
-                                    replacements.put(name, dexOut);
-                                    trimmedDex++;
+                                try {
+                                    if (trimDexDebugMetadata(dexIn, dexOut)) {
+                                        replacements.put(name, dexOut);
+                                        trimmedDex++;
+                                    }
+                                } catch (Throwable dexErr) {
+                                    note.append("Skipped ").append(name).append(" debug trim (safe); ");
                                 }
                             }
                             if (trimmedDex > 0) note.append("Trimmed debug metadata in ").append(trimmedDex).append(" dex files; ");
                         }
+
+                        if (!replacements.isEmpty() || !skip.isEmpty()) {
+                            for (FileHeader fh : zip.getFileHeaders()) {
+                                if (fh == null || fh.isDirectory() || fh.getFileName() == null) continue;
+                                String n = fh.getFileName();
+                                String u = n.toUpperCase(java.util.Locale.ROOT);
+                                if (u.equals("STAMP-CERT-SHA256")
+                                        || u.equals("META-INF/MANIFEST.MF")
+                                        || (u.startsWith("META-INF/")
+                                            && (u.endsWith(".SF") || u.endsWith(".RSA")
+                                                || u.endsWith(".DSA") || u.endsWith(".EC")))) {
+                                    skip.add(n);
+                                }
+                            }
+                        }
                     }
 
                     unsigned = new File(workDir, "perffix_unsigned.apk");
-                    ApkZipAlignUtil.rebuildApk(apk, unsigned, replacements, null, null, skip, false);
+                    boolean usedRustAlign = replacements.isEmpty() && skip.isEmpty()
+                            && RustFastCore.zipAlignApk(apk, unsigned);
+                    if (!usedRustAlign) {
+                        ApkZipAlignUtil.rebuildApk(apk, unsigned, replacements, null, null, skip, false);
+                    }
 
                     String base = apk.getName().replaceFirst("(?i)\\.apk$", "");
                     File signed = FileUtils.getUnusedFile(new File(apk.getParentFile(), base + "_optimized_signed.apk"));
@@ -339,16 +371,19 @@ public final class ApkPerformanceFixer {
         for (ResXmlNode n : iterable(app)) {
             if (!(n instanceof ResXmlElement el)) continue;
             String tag = el.getName();
-            if (("activity".equals(tag) || "service".equals(tag)
-                    || "receiver".equals(tag) || "provider".equals(tag))
+            if (("activity".equals(tag) || "activity-alias".equals(tag)
+                    || "service".equals(tag) || "receiver".equals(tag) || "provider".equals(tag))
                     && hasIntentFilter(el)
                     && el.searchAttributeByResourceId(AndroidManifest.ID_exported) == null
                     && el.searchAttributeByName(AndroidManifest.NAME_exported) == null) {
+                boolean shouldExport = "activity".equals(tag) || "activity-alias".equals(tag)
+                        || (("receiver".equals(tag) || "service".equals(tag)) && hasExternalIntentAction(el));
                 el.getOrCreateAndroidAttribute(AndroidManifest.NAME_exported, AndroidManifest.ID_exported)
-                        .setValueAsBoolean("activity".equals(tag));
+                        .setValueAsBoolean(shouldExport);
                 fixedExported++;
             } else if ("meta-data".equals(tag)) {
-                ResXmlAttribute na = el.searchAttributeByName("name");
+                ResXmlAttribute na = el.searchAttributeByResourceId(0x01010003);
+                if (na == null) na = el.searchAttributeByName("name");
                 String nv = na != null ? na.getValueAsString() : null;
                 if ("com.android.vending.splits.required".equals(nv)) {
                     toRemove.add(el);
@@ -359,6 +394,31 @@ public final class ApkPerformanceFixer {
         if (fixedExported > 0) note.append("Fixed ").append(fixedExported).append(" missing exported; ");
         if (!toRemove.isEmpty()) note.append("Removed ").append(toRemove.size()).append(" split flags; ");
         return fixedExported > 0 || !toRemove.isEmpty();
+    }
+
+    private static boolean hasExternalIntentAction(ResXmlElement component) {
+        for (ResXmlNode n : iterable(component)) {
+            if (!(n instanceof ResXmlElement child) || !"intent-filter".equals(child.getName())) continue;
+            for (ResXmlNode fn : iterable(child)) {
+                if (!(fn instanceof ResXmlElement item) || !"action".equals(item.getName())) continue;
+                ResXmlAttribute na = item.searchAttributeByResourceId(0x01010003);
+                if (na == null) na = item.searchAttributeByName("name");
+                String act = na != null ? na.getValueAsString() : null;
+                if (act == null) continue;
+                if (act.startsWith("android.appwidget.")
+                        || act.startsWith("android.service.")
+                        || act.startsWith("com.google.android.c2dm.intent.")
+                        || "android.intent.action.BOOT_COMPLETED".equals(act)
+                        || "android.intent.action.LOCKED_BOOT_COMPLETED".equals(act)
+                        || "android.intent.action.MY_PACKAGE_REPLACED".equals(act)
+                        || "android.intent.action.MEDIA_BUTTON".equals(act)
+                        || "android.intent.action.VIEW".equals(act)
+                        || "com.google.firebase.MESSAGING_EVENT".equals(act)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean trimDexDebugMetadata(File dexIn, File dexOut) throws Exception {

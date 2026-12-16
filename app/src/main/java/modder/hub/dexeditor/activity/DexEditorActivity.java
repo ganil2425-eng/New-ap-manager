@@ -1494,7 +1494,11 @@ public class DexEditorActivity extends BaseActivity {
                     }
                     isChanged = true;
                     needsModifiedTreeRebuild = true;
-                    refreshExplorerPage(1);
+                    if (explorerViewPager != null && explorerViewPager.getCurrentItem() == 1) {
+            refreshExplorerPage(1);
+        } else {
+            needsExplorerRefresh = true;
+        }
                     if (tabsAdapter != null) tabsAdapter.notifyDataSetChanged();
                     PatchAuditLog.record(DexEditorActivity.this, tab.className, "PATCH_SUGGESTION", auditLabel, "");
                     Extensions.showMessage(DexEditorActivity.this, "Applied: " + auditLabel);
@@ -1540,7 +1544,11 @@ public class DexEditorActivity extends BaseActivity {
                                 }
                                 Toast.makeText(DexEditorActivity.this, "Frida script copied", Toast.LENGTH_SHORT).show();
                             })
-                            .setNeutralButton("Ask Local GGUF", (d, w) -> promptLocalGgufQuery(tab, fragment, smali, java))
+                            .setNeutralButton("Interactive AI Studio", (d, w) -> {
+                                String code = (java != null && !java.isEmpty()) ? java : smali;
+                                io.github.abdurazaaqmohammed.feature.dex.OfflineAiStudioDialog.showForCode(
+                                        DexEditorActivity.this, null, code, tab.className);
+                            })
                             .setNegativeButton(R.string.close, null)
                             .show();
                 });
@@ -1551,54 +1559,6 @@ public class DexEditorActivity extends BaseActivity {
                 });
             }
         });
-    }
-
-    private void promptLocalGgufQuery(EditorTab tab, UnifiedEditorFragment fragment, String smali, String java) {
-        android.widget.LinearLayout layout = new android.widget.LinearLayout(this);
-        layout.setOrientation(android.widget.LinearLayout.VERTICAL);
-        int pad = (int) (16 * getResources().getDisplayMetrics().density);
-        layout.setPadding(pad, pad / 2, pad, 0);
-
-        final android.widget.EditText endpointEt = new android.widget.EditText(this);
-        endpointEt.setHint("Local GGUF Endpoint (127.0.0.1 only)");
-        endpointEt.setText(OfflineReAiEngine.DEFAULT_LOCAL_ENDPOINT);
-        endpointEt.setSingleLine(true);
-
-        final android.widget.EditText promptEt = new android.widget.EditText(this);
-        promptEt.setHint("Question (e.g. Explain check logic / suggest Smali fix)");
-        promptEt.setText("Explain what this class protects or checks, and suggest minimal audit steps.");
-        layout.addView(endpointEt);
-        layout.addView(promptEt);
-
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("Ask Local Loopback GGUF (Termux/llama.cpp)")
-                .setView(layout)
-                .setPositiveButton("Ask", (d, w) -> {
-                    String endpoint = endpointEt.getText().toString().trim();
-                    String question = promptEt.getText().toString().trim();
-                    String snippet = (java != null && !java.isEmpty()) ? java : smali;
-                    AlertCircularProgress lpd = new AlertCircularProgress(DexEditorActivity.this);
-                    lpd.setMessage("Querying local GGUF server...");
-                    lpd.show();
-                    AppExecutors.io().execute(() -> {
-                        try {
-                            String answer = OfflineReAiEngine.askLocalLoopbackLlm(endpoint, question, snippet);
-                            AppExecutors.runOnUiIfAlive(DexEditorActivity.this, () -> {
-                                dismissProgressSafe(lpd);
-                                Extensions.showMessage(DexEditorActivity.this, answer);
-                            });
-                        } catch (Throwable err) {
-                            AppExecutors.runOnUiIfAlive(DexEditorActivity.this, () -> {
-                                dismissProgressSafe(lpd);
-                                Notify_MT.Notify(DexEditorActivity.this, "Local GGUF Server Offline",
-                                        err.getMessage() + "\n\nTip: Run llama-server -m qwen2.5-coder-1.5b-q4_k_m.gguf --port 8080 in Termux, or use AP Manager's built-in 0MB Offline AI Guide.",
-                                        getString(R.string.close));
-                            });
-                        }
-                    });
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
     }
 
     private void showCleanCustomPatchDialog(EditorTab tab, UnifiedEditorFragment fragment) {
@@ -1970,7 +1930,11 @@ public class DexEditorActivity extends BaseActivity {
             historyNodes.add(0, new TreeNode(SmaliHelper.extractSimpleName(className), className, 0, false));
         }
 
-        refreshExplorerPage(1);
+        if (explorerViewPager != null && explorerViewPager.getCurrentItem() == 1) {
+            refreshExplorerPage(1);
+        } else {
+            needsExplorerRefresh = true;
+        }
 
         int targetType = isJavaMode ? 1 : 0;
         for (int i = 0; i < tabs.size(); i++) {
@@ -2750,7 +2714,11 @@ public class DexEditorActivity extends BaseActivity {
         if (changed) {
             isChanged = true;
             needsModifiedTreeRebuild = true;
+            if (explorerViewPager != null && explorerViewPager.getCurrentItem() == 1) {
             refreshExplorerPage(1);
+        } else {
+            needsExplorerRefresh = true;
+        }
         }
         if (tabsAdapter != null) {
             tabsAdapter.notifyDataSetChanged();
@@ -2833,7 +2801,11 @@ public class DexEditorActivity extends BaseActivity {
                         }
                         isChanged = true;
                         needsModifiedTreeRebuild = true;
-                        refreshExplorerPage(1);
+                        if (explorerViewPager != null && explorerViewPager.getCurrentItem() == 1) {
+            refreshExplorerPage(1);
+        } else {
+            needsExplorerRefresh = true;
+        }
                         handleUndoRedo();
                         PatchAuditLog.record(
                                 DexEditorActivity.this,
@@ -2880,7 +2852,11 @@ public class DexEditorActivity extends BaseActivity {
                     }
                     isChanged = true;
                     needsModifiedTreeRebuild = true;
-                    refreshExplorerPage(1);
+                    if (explorerViewPager != null && explorerViewPager.getCurrentItem() == 1) {
+            refreshExplorerPage(1);
+        } else {
+            needsExplorerRefresh = true;
+        }
                     handleUndoRedo();
                     if (onSaved != null) onSaved.run();
                 });
@@ -4333,7 +4309,11 @@ public class DexEditorActivity extends BaseActivity {
                                     fabDelete.hide();
                                     isChanged = true;
                                     needsModifiedTreeRebuild = true;
-                                    refreshExplorerPage(1);
+                                    if (explorerViewPager != null && explorerViewPager.getCurrentItem() == 1) {
+            refreshExplorerPage(1);
+        } else {
+            needsExplorerRefresh = true;
+        }
                                     tabsAdapter.notifyDataSetChanged();
                                 }
                             });
@@ -4477,7 +4457,11 @@ public class DexEditorActivity extends BaseActivity {
                     needsExplorerRefresh = true;
                     isChanged = true;
                     refreshExplorerPage(0);
-                    refreshExplorerPage(1);
+                    if (explorerViewPager != null && explorerViewPager.getCurrentItem() == 1) {
+            refreshExplorerPage(1);
+        } else {
+            needsExplorerRefresh = true;
+        }
                     tabsAdapter.notifyDataSetChanged();
                     progressDialog.dismiss();
                     openClass(classToOpen);
@@ -4623,7 +4607,11 @@ public class DexEditorActivity extends BaseActivity {
                     needsExplorerRefresh = true;
                     isChanged = true;
                     refreshExplorerPage(0);
-                    refreshExplorerPage(1);
+                    if (explorerViewPager != null && explorerViewPager.getCurrentItem() == 1) {
+            refreshExplorerPage(1);
+        } else {
+            needsExplorerRefresh = true;
+        }
                     tabsAdapter.notifyDataSetChanged();
                     progressDialog.dismiss();
                     Extensions.showMessage(DexEditorActivity.this, "Imported " + totalImported + " class(es)");

@@ -1000,6 +1000,8 @@ public class ApkInfoDialogs {
             ApkIntentDeepLinkTester.show(context, dialogUtil, file);
         } else if (ApkMoreMenuOrder.PATCH_ADVISOR.equals(actionId)) {
             ApkPatchAdvisor.show(context, dialogUtil, this, file);
+        } else if (ApkMoreMenuOrder.OFFLINE_AI.equals(actionId)) {
+            io.github.abdurazaaqmohammed.feature.dex.OfflineAiStudioDialog.showForApk(context, dialogUtil, file);
         } else if (ApkMoreMenuOrder.APK_FLOW.equals(actionId)) {
             ApkArchitectureFlowAnalyzer.show(context, dialogUtil, file);
         } else if (ApkMoreMenuOrder.SDK_CONTROL_MAP.equals(actionId)) {
