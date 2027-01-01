@@ -8,6 +8,7 @@ import java.util.function.LongConsumer;
 
 /** Complete a channel copy even when Android's sendfile/transferTo makes no progress. */
 final class FileChannelCopy {
+    private static final long PROGRESS_WINDOW = 2L * 1024L * 1024L;
     private static final long SYNC_WINDOW = 32L * 1024L * 1024L;
 
     private FileChannelCopy() {
@@ -42,9 +43,11 @@ final class FileChannelCopy {
                     copied += written;
                 }
             }
-            if (progress != null && size >= SYNC_WINDOW && copied - lastSynced >= SYNC_WINDOW) {
+            if (size >= SYNC_WINDOW && copied - lastSynced >= SYNC_WINDOW) {
                 destination.force(false);
                 lastSynced = copied;
+            }
+            if (progress != null && size >= PROGRESS_WINDOW && copied - reported >= PROGRESS_WINDOW) {
                 long target = Math.min(copied, size - 1L);
                 if (target > reported) {
                     progress.accept(target - reported);

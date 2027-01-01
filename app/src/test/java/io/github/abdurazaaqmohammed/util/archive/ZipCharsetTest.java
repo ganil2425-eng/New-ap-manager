@@ -413,17 +413,19 @@ public class ZipCharsetTest {
     private static byte[] unicodePathExtra(byte[] legacyNameBytes, byte[] unicodeNameBytes) {
         CRC32 crc = new CRC32();
         crc.update(legacyNameBytes);
-        byte[] extra = new byte[4 + 4 + unicodeNameBytes.length];
+        int dataSize = 5 + unicodeNameBytes.length;
+        byte[] extra = new byte[4 + dataSize];
         extra[0] = (byte) 0x75;
         extra[1] = (byte) 0x70;
-        extra[2] = (byte) ((4 + unicodeNameBytes.length) & 0xFF);
-        extra[3] = (byte) (((4 + unicodeNameBytes.length) >> 8) & 0xFF);
+        extra[2] = (byte) (dataSize & 0xFF);
+        extra[3] = (byte) ((dataSize >> 8) & 0xFF);
+        extra[4] = 1; // Info-ZIP Unicode Path extra field version = 1
         long value = crc.getValue();
-        extra[4] = (byte) value;
-        extra[5] = (byte) (value >>> 8);
-        extra[6] = (byte) (value >>> 16);
-        extra[7] = (byte) (value >>> 24);
-        System.arraycopy(unicodeNameBytes, 0, extra, 8, unicodeNameBytes.length);
+        extra[5] = (byte) value;
+        extra[6] = (byte) (value >>> 8);
+        extra[7] = (byte) (value >>> 16);
+        extra[8] = (byte) (value >>> 24);
+        System.arraycopy(unicodeNameBytes, 0, extra, 9, unicodeNameBytes.length);
         return extra;
     }
 
