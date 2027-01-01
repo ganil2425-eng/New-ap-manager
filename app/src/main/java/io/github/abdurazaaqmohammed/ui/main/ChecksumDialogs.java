@@ -77,7 +77,7 @@ public class ChecksumDialogs {
         labelView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.3f));
 
         TextView valueView = new TextView(context);
-        valueView.setText("â€”");
+        valueView.setText("—");
         valueView.setTypeface(Typeface.MONOSPACE);
         valueView.setTextSize(12);
         valueView.setTextIsSelectable(true);
@@ -232,7 +232,7 @@ public class ChecksumDialogs {
                 });
             } catch (Exception e) {
                 context.handler.post(() -> {
-                    for (TextView tv : views.values()) tv.setText("â€”");
+                    for (TextView tv : views.values()) tv.setText("—");
                 });
                 new ErrorUtil(context).showError(e);
             }
@@ -270,7 +270,7 @@ public class ChecksumDialogs {
                 });
             } catch (Exception e) {
                 context.handler.post(() -> {
-                    for (TextView tv : views.values()) tv.setText("â€”");
+                    for (TextView tv : views.values()) tv.setText("—");
                 });
                 if (!TransferCancelledException.isCancellation(e)) {
                     new ErrorUtil(context).showError(e);

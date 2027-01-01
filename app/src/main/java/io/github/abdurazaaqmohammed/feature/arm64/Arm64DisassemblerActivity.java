@@ -591,7 +591,7 @@ public class Arm64DisassemblerActivity extends BaseActivity {
         disasmHeaderBar.setPadding(dp(10), dp(6), dp(10), dp(6));
         disasmHeaderBar.setBackgroundColor(0x18888888);
 
-        btnBackToFunctions = compactOutlinedButton("â† Functions");
+        btnBackToFunctions = compactOutlinedButton("← Functions");
         btnBackToFunctions.setOnClickListener(v -> showFunctionsViewUi());
         disasmHeaderBar.addView(btnBackToFunctions);
 
@@ -611,6 +611,14 @@ public class Arm64DisassemblerActivity extends BaseActivity {
         pLoadMore.rightMargin = dp(6);
         btnLoadMore.setLayoutParams(pLoadMore);
         disasmHeaderBar.addView(btnLoadMore);
+
+        MaterialButton btnFlowCfg = compactOutlinedButton("Flow");
+        btnFlowCfg.setOnClickListener(v -> showGraphViewDialog());
+        LinearLayout.LayoutParams pFlow = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pFlow.rightMargin = dp(6);
+        btnFlowCfg.setLayoutParams(pFlow);
+        disasmHeaderBar.addView(btnFlowCfg);
 
         MaterialButton btnExportAsm = compactOutlinedButton("Export");
         btnExportAsm.setOnClickListener(v -> showExportOptionsDialog());
@@ -739,14 +747,14 @@ public class Arm64DisassemblerActivity extends BaseActivity {
 
         hexSearchRow.addView(hexSearchBox, new LinearLayout.LayoutParams(0, dp(40), 1.0f));
 
-        btnHexPrev = createNavArrowButton("â–²");
+        btnHexPrev = createNavArrowButton("▲");
         btnHexPrev.setOnClickListener(v -> navigateHexSearchMatch(-1));
         LinearLayout.LayoutParams pUp = new LinearLayout.LayoutParams(dp(40), dp(40));
         pUp.leftMargin = dp(6);
         btnHexPrev.setLayoutParams(pUp);
         hexSearchRow.addView(btnHexPrev);
 
-        btnHexNext = createNavArrowButton("â–¼");
+        btnHexNext = createNavArrowButton("▼");
         btnHexNext.setOnClickListener(v -> navigateHexSearchMatch(1));
         LinearLayout.LayoutParams pDown = new LinearLayout.LayoutParams(dp(40), dp(40));
         pDown.leftMargin = dp(6);
@@ -3397,7 +3405,7 @@ public class Arm64DisassemblerActivity extends BaseActivity {
             rightSide.addView(tvSize);
 
             TextView tvChevron = new TextView(Arm64DisassemblerActivity.this);
-            tvChevron.setText("â€º");
+            tvChevron.setText("›");
             tvChevron.setTextSize(15);
             tvChevron.setTextColor(0xFF8E8E93);
             tvChevron.setPadding(dp(6), 0, 0, 0);
@@ -3435,7 +3443,7 @@ public class Arm64DisassemblerActivity extends BaseActivity {
                 if (!isRoot) {
                     boolean isCollapsed = collapsedTreeGroups.contains(item.title);
                     holder.tvChevron.setVisibility(View.VISIBLE);
-                    holder.tvChevron.setText(isCollapsed ? "â–¶" : "â–¼");
+                    holder.tvChevron.setText(isCollapsed ? "▸" : "▾");
                     holder.tvChevron.setTextSize(12);
                     holder.tvChevron.setTextColor(0xFF8E8E93);
                     holder.itemView.setOnClickListener(v -> {
@@ -3478,7 +3486,7 @@ public class Arm64DisassemblerActivity extends BaseActivity {
                     holder.tvTag.setTextColor(0xFF38BDF8);
                     tagBg.setColor(0x2238BDF8);
                 } else {
-                    holder.tvTag.setText("â—ˆ");
+                    holder.tvTag.setText("◈");
                     holder.tvTag.setTextColor(0xFF22C55E);
                     tagBg.setColor(0x2222C55E);
                 }
@@ -3494,12 +3502,12 @@ public class Arm64DisassemblerActivity extends BaseActivity {
             holder.tvTitle.setText(item.title);
             holder.tvTitle.setTextColor(MaterialColors.getColor(holder.tvTitle, android.R.attr.textColorPrimary, 0xFFFFFFFF));
             holder.tvChevron.setVisibility(item.isClickable ? View.VISIBLE : View.GONE);
-            holder.tvChevron.setText("â€º");
+            holder.tvChevron.setText("›");
             holder.tvChevron.setTextSize(15);
             holder.tvChevron.setTextColor(0xFF8E8E93);
 
             if (item.itemType == ElfTreeItem.ItemType.SEGMENT) {
-                holder.tvTag.setText("â–ª");
+                holder.tvTag.setText("▪");
                 holder.tvTag.setTextColor(0xFFA855F7);
                 tagBg.setColor(0x22A855F7);
             } else if (item.itemType == ElfTreeItem.ItemType.SECTION) {
@@ -4349,7 +4357,7 @@ public class Arm64DisassemblerActivity extends BaseActivity {
         header.setPadding(dp(8), dp(4), dp(8), dp(12));
 
         TextView tvIcon = new TextView(this);
-        tvIcon.setText("â‹®");
+        tvIcon.setText("⋮");
         tvIcon.setTextSize(22);
         tvIcon.setTextColor(0xFF22C55E);
         tvIcon.setTypeface(Typeface.DEFAULT_BOLD);
@@ -4367,7 +4375,7 @@ public class Arm64DisassemblerActivity extends BaseActivity {
         headerText.addView(tvTitle);
 
         TextView tvSub = new TextView(this);
-        tvSub.setText(String.format(Locale.ROOT, "%s  â€¢  %s", currentFunction.getDisplayName(), currentFunction.getFormattedAddress()));
+        tvSub.setText(String.format(Locale.ROOT, "%s  •  %s", currentFunction.getDisplayName(), currentFunction.getFormattedAddress()));
         tvSub.setTextColor(0xFF8E8E93);
         tvSub.setTextSize(11);
         tvSub.setTypeface(Typeface.MONOSPACE);
@@ -4386,12 +4394,12 @@ public class Arm64DisassemblerActivity extends BaseActivity {
         itemsList.setOrientation(LinearLayout.VERTICAL);
         itemsList.setPadding(0, dp(8), 0, 0);
 
-        itemsList.addView(createFunctionToolRow("ðŸ”", "Search", "Find strings, addresses, calls and instructions", v -> {
+        itemsList.addView(createFunctionToolRow("⌕", "Search", "Find strings, addresses, calls and instructions", v -> {
             dialog.dismiss();
             showDisasmSearchDialog();
         }));
 
-        itemsList.addView(createFunctionToolRow("âœ¦", "Ai Decompile", "Gemini AI converts this Assembly to C++", v -> {
+        itemsList.addView(createFunctionToolRow("✦", "AI Decompile", "AI converts this Assembly to C++", v -> {
             dialog.dismiss();
             showAiDecompileDialog();
         }));
@@ -4401,19 +4409,19 @@ public class Arm64DisassemblerActivity extends BaseActivity {
             showPseudoCppDialog();
         }));
 
-        itemsList.addView(createFunctionToolRow("â–¤", "GraphView", "Control flow graph (IDA-style)", v -> {
+        itemsList.addView(createFunctionToolRow("▣", "Flow Chart (CFG)", "Interactive control-flow graph for this function", v -> {
             dialog.dismiss();
             showGraphViewDialog();
         }));
 
-        itemsList.addView(createFunctionToolRow("â‡„", "Find Callers (Xrefs)", "Locate every BL / ADRP+ADD referencing this function", v -> {
+        itemsList.addView(createFunctionToolRow("⇄", "Find Callers (Xrefs)", "Locate every BL / ADRP+ADD referencing this function", v -> {
             dialog.dismiss();
             if (currentFunction != null) {
                 showXrefsForAddress(currentFunction.vaddr, currentFunction.getDisplayName());
             }
         }));
 
-        itemsList.addView(createFunctionToolRow("âœŽ", "Patch mode: " + (isPatchMode ? "ON" : "OFF"), "Tap to enable instruction editing", v -> {
+        itemsList.addView(createFunctionToolRow("✎", "Patch mode: " + (isPatchMode ? "ON" : "OFF"), "Tap to enable instruction editing", v -> {
             dialog.dismiss();
             isPatchMode = !isPatchMode;
             if (btnPatchModeToggle != null) {
@@ -4424,12 +4432,12 @@ public class Arm64DisassemblerActivity extends BaseActivity {
             if (instructionsAdapter != null) instructionsAdapter.notifyDataSetChanged();
         }));
 
-        itemsList.addView(createFunctionToolRow("â", "Copy current view", "Copy the visible analysis to clipboard", v -> {
+        itemsList.addView(createFunctionToolRow("⧉", "Copy current view", "Copy the visible analysis to clipboard", v -> {
             dialog.dismiss();
             copyCurrentFunctionView();
         }));
 
-        itemsList.addView(createFunctionToolRow("âœ•", "Close", "Return to the function list", v -> {
+        itemsList.addView(createFunctionToolRow("✕", "Close", "Return to the function list", v -> {
             dialog.dismiss();
             showFunctionsViewUi();
         }));
@@ -4483,7 +4491,7 @@ public class Arm64DisassemblerActivity extends BaseActivity {
         row.addView(textLayout, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
         TextView tvChevron = new TextView(this);
-        tvChevron.setText("â€º");
+        tvChevron.setText("›");
         tvChevron.setTextSize(20);
         tvChevron.setTextColor(0xFF8E8E93);
         row.addView(tvChevron);
@@ -4660,21 +4668,15 @@ public class Arm64DisassemblerActivity extends BaseActivity {
     }
 
     private void showGraphViewDialog() {
-        if (currentFunction == null) return;
-        int blocks = 1;
-        synchronized (currentInstructions) {
-            for (Arm64Instruction inst : currentInstructions) {
-                if (inst.mnemonic != null && (inst.mnemonic.startsWith("B") || inst.mnemonic.startsWith("CB") || inst.mnemonic.startsWith("TB") || inst.mnemonic.equals("RET"))) {
-                    blocks++;
-                }
-            }
+        if (currentFunction == null) {
+            Extensions.showMessage(this, "Disassemble a function first");
+            return;
         }
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("GraphView CFG")
-                .setMessage(String.format(Locale.ROOT, "Function: %s\nVirtual Address: %s\nTotal Blocks: %d\nInstructions: %d",
-                        currentFunction.getDisplayName(), currentFunction.getFormattedAddress(), blocks, currentInstructions.size()))
-                .setPositiveButton("OK", null)
-                .show();
+        List<Arm64Instruction> snapshot;
+        synchronized (currentInstructions) {
+            snapshot = new ArrayList<>(currentInstructions);
+        }
+        Arm64CfgDialog.show(this, currentFunction, snapshot);
     }
 
     private void showXrefsForAddress(long targetVaddr, String label) {
@@ -5110,7 +5112,7 @@ public class Arm64DisassemblerActivity extends BaseActivity {
         });
 
         // RUN Button
-        MaterialButton btnRun = UiButtons.create(this, "â–¶  RUN", UiButtons.Variant.PRIMARY);
+        MaterialButton btnRun = UiButtons.create(this, "▸  RUN", UiButtons.Variant.PRIMARY);
         btnRun.setTypeface(Typeface.DEFAULT_BOLD);
         btnRun.setMinHeight(dp(48));
         LinearLayout.LayoutParams pRun = new LinearLayout.LayoutParams(

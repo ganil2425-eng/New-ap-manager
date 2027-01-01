@@ -62,7 +62,7 @@ public final class JavaPatchBridge {
         if (javaCode == null || javaCode.isEmpty()) return entries;
         String cleanJava = stripInlineBlockComments(javaCode);
         Pattern headerPattern = Pattern.compile(
-                "(?:^|\\n)\\s*(?:(?:public|private|protected|static|final|synchronized|native|abstract|strictfp)\\s+)*" +
+                "(?:^|\\n)\\s*(?:@\\w+(?:\\([^)]*\\))?\\s+)*(?:(?:public|private|protected|static|final|synchronized|native|abstract|strictfp)\\s+)*" +
                 "([\\w.$<>\\[\\],?]+)\\s+([a-zA-Z_$][\\w$]*)\\s*\\(([^)]*)\\)\\s*(?:throws\\s+[\\w.,\\s$]+)?\\{");
         Matcher m = headerPattern.matcher(cleanJava);
         while (m.find()) {
@@ -356,7 +356,7 @@ public final class JavaPatchBridge {
         List<JavaMethod> methods = new ArrayList<>();
         String cleanJava = stripInlineBlockComments(javaCode);
         Pattern headerPattern = Pattern.compile(
-                "(?:^|\\n)\\s*(?:(?:public|private|protected|static|final|synchronized|native|abstract|strictfp)\\s+)*" +
+                "(?:^|\\n)\\s*(?:@\\w+(?:\\([^)]*\\))?\\s+)*(?:(?:public|private|protected|static|final|synchronized|native|abstract|strictfp)\\s+)*" +
                 "([\\w.$<>\\[\\],?]+)\\s+([a-zA-Z_$][\\w$]*)\\s*\\(([^)]*)\\)\\s*(?:throws\\s+[\\w.,\\s$]+)?\\{");
         Matcher m = headerPattern.matcher(cleanJava);
         while (m.find()) {
@@ -427,17 +427,41 @@ public final class JavaPatchBridge {
             }
             return null;
         }
-        if ("boolean".equals(returnType)) {
-            if ("return true;".equals(cleanBody)) {
-                return "    .locals 1\n\n    const/4 v0, 0x1\n\n    return v0\n";
+        if ("boolean".equals(returnType) || "Boolean".equals(returnType) || "java.lang.Boolean".equals(returnType)) {
+            boolean boxed = !"boolean".equals(returnType);
+            if ("return true;".equals(cleanBody) || "return (true);".equals(cleanBody)
+                    || "return Boolean.TRUE;".equals(cleanBody) || "return !false;".equals(cleanBody)
+                    || "return Boolean.valueOf(true);".equals(cleanBody)) {
+                return boxed
+                        ? "    .locals 1\n\n    sget-object v0, Ljava/lang/Boolean;->TRUE:Ljava/lang/Boolean;\n\n    return-object v0\n"
+                        : "    .locals 1\n\n    const/4 v0, 0x1\n\n    return v0\n";
             }
-            if ("return false;".equals(cleanBody)) {
-                return "    .locals 1\n\n    const/4 v0, 0x0\n\n    return v0\n";
+            if ("return false;".equals(cleanBody) || "return (false);".equals(cleanBody)
+                    || "return Boolean.FALSE;".equals(cleanBody) || "return !true;".equals(cleanBody)
+                    || "return Boolean.valueOf(false);".equals(cleanBody)) {
+                return boxed
+                        ? "    .locals 1\n\n    sget-object v0, Ljava/lang/Boolean;->FALSE:Ljava/lang/Boolean;\n\n    return-object v0\n"
+                        : "    .locals 1\n\n    const/4 v0, 0x0\n\n    return v0\n";
+            }
+            if (boxed && "return null;".equals(cleanBody)) {
+                return "    .locals 1\n\n    const/4 v0, 0x0\n\n    return-object v0\n";
+            }
+            return null;
+        }
+        if ("Integer".equals(returnType) || "java.lang.Integer".equals(returnType)) {
+            Matcher num = Pattern.compile("^return\\s+(?:Integer\\.valueOf\\(\\s*)?(-?\\d+)(?:\\s*\\))?\\s*;$").matcher(cleanBody);
+            if (num.matches()) {
+                int val = Integer.parseInt(num.group(1));
+                String constOp = formatIntConst(val);
+                return "    .locals 1\n\n    " + constOp + "\n\n    invoke-static {v0}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;\n\n    move-result-object v0\n\n    return-object v0\n";
+            }
+            if ("return null;".equals(cleanBody)) {
+                return "    .locals 1\n\n    const/4 v0, 0x0\n\n    return-object v0\n";
             }
             return null;
         }
         if ("int".equals(returnType) || "short".equals(returnType) || "byte".equals(returnType) || "char".equals(returnType)) {
-            Matcher num = Pattern.compile("^return\\s+(-?\\d+)\\s*;$").matcher(cleanBody);
+            Matcher num = Pattern.compile("^return\\s+\\(?(-?\\d+)\\)?\\s*;$").matcher(cleanBody);
             if (num.matches()) {
                 int val = Integer.parseInt(num.group(1));
                 String constOp = formatIntConst(val);
@@ -503,10 +527,47 @@ public final class JavaPatchBridge {
             String paramDesc = m.group(2);
             if (countSmaliParams(paramDesc) != expectedParamCount) continue;
             String header = m.group(1);
+            String oldBody = m.group(3);
             String end = m.group(4);
-            return smali.substring(0, m.start()) + header + newBody + end + smali.substring(m.end());
+            String preservedMeta = extractMethodMetadata(oldBody);
+            return smali.substring(0, m.start()) + header + preservedMeta + newBody + end + smali.substring(m.end());
         }
         return null;
+    }
+
+    /** Preserves .param / .annotation directive blocks inside a replaced method body. */
+    private static String extractMethodMetadata(String oldBody) {
+        if (oldBody == null || (!oldBody.contains(".annotation") && !oldBody.contains(".param"))) {
+            return "";
+        }
+        StringBuilder meta = new StringBuilder();
+        String[] lines = oldBody.split("\n");
+        boolean inAnnotation = false;
+        boolean inParam = false;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            String t = line.trim();
+            if (inAnnotation) {
+                meta.append(line).append('\n');
+                if (t.equals(".end annotation")) inAnnotation = false;
+            } else if (inParam) {
+                meta.append(line).append('\n');
+                if (t.equals(".end param")) inParam = false;
+            } else if (t.startsWith(".annotation ")) {
+                inAnnotation = true;
+                meta.append(line).append('\n');
+            } else if (t.startsWith(".param ")) {
+                meta.append(line).append('\n');
+                // Only enter a multi-line .param block if the next non-empty line is .annotation.
+                for (int j = i + 1; j < lines.length; j++) {
+                    String next = lines[j].trim();
+                    if (next.isEmpty()) continue;
+                    if (next.startsWith(".annotation ")) inParam = true;
+                    break;
+                }
+            }
+        }
+        return meta.toString();
     }
 
     private static String replaceSmaliStringInMethod(String smali, String methodName, String oldLiteral, String newLiteral) {

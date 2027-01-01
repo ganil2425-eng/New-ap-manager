@@ -30,6 +30,7 @@ import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -1159,9 +1160,27 @@ public class ArscData {
     public int importStringsXml(File xml) throws Exception {
         DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
         dbf.setNamespaceAware(false);
+        try {
+            dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            dbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        } catch (Exception ignored) {
+        }
         Document doc;
         try (InputStream in = new FileInputStream(xml)) {
             doc = dbf.newDocumentBuilder().parse(in);
+        }
+        Map<String, List<ResourceEntry>> byName = new HashMap<>();
+        Iterator<ResourceEntry> all = table.getResources();
+        while (all.hasNext()) {
+            ResourceEntry re;
+            try {
+                re = all.next();
+            } catch (Exception e) {
+                continue;
+            }
+            if (re == null || !"string".equals(re.getType()) || re.getName() == null) continue;
+            byName.computeIfAbsent(re.getName(), k -> new ArrayList<>()).add(re);
         }
         NodeList nodes = doc.getElementsByTagName("string");
         int applied = 0;
@@ -1171,24 +1190,15 @@ public class ArscData {
             Element el = (Element) n;
             String name = el.getAttribute("name");
             if (name == null || name.isEmpty()) continue;
+            List<ResourceEntry> matches = byName.get(name);
+            if (matches == null) continue;
             String value = el.getTextContent();
             if (value == null) value = "";
-            try {
-                Iterator<ResourceEntry> all = table.getResources();
-                while (all.hasNext()) {
-                    ResourceEntry re;
-                    try {
-                        re = all.next();
-                    } catch (Exception e) {
-                        continue;
-                    }
-                    if (re == null || !"string".equals(re.getType()) || !name.equals(re.getName())) continue;
-                    for (Entry e : re) {
-                        if (e == null || e.isNull()) continue;
-                        if (setEntryValue(e, value)) applied++;
-                    }
+            for (ResourceEntry re : matches) {
+                for (Entry e : re) {
+                    if (e == null || e.isNull()) continue;
+                    if (setEntryValue(e, value)) applied++;
                 }
-            } catch (Exception ignored) {
             }
         }
         if (applied > 0) pushHistory("Import strings (" + applied + ")", null);
@@ -1686,10 +1696,14 @@ public class ArscData {
         File tmp = new File(arscFile.getParentFile(), arscFile.getName() + ".tmp" + System.currentTimeMillis());
         try {
             table.writeBytes(tmp);
-            try {
-                TableBlock.load(tmp);
-            } catch (Exception e) {
-                throw new IOException("Saved table is invalid, aborting: " + e.getMessage());
+            Runtime rt = Runtime.getRuntime();
+            long freeHeap = rt.maxMemory() - (rt.totalMemory() - rt.freeMemory());
+            if (tmp.length() > 0 && tmp.length() < freeHeap / 3) {
+                try {
+                    TableBlock.load(tmp);
+                } catch (Exception e) {
+                    throw new IOException("Saved table is invalid, aborting: " + e.getMessage());
+                }
             }
             if (arscFile.isFile()) {
                 File bak = new File(arscFile.getParentFile(), arscFile.getName() + ".bak");

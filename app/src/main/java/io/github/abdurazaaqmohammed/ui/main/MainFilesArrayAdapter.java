@@ -133,9 +133,11 @@ public class MainFilesArrayAdapter extends RecyclerView.Adapter<MainFilesArrayAd
 
     /** Row metrics snapshotted once: bind previously re-read prefs per row. */
     private final FileRowStyle rowStyle;
-    /** Memoized isDir per listing (one adapter instance == one listing). */
+    /** Memoized isDir / isSymlink per listing (one adapter instance == one listing). */
     private final Map<String, Boolean> dirMemo = new HashMap<>();
+    private final Map<String, Boolean> symlinkMemo = new HashMap<>();
     private final Set<String> pinnedFolders;
+    private final Set<String> manualHiddenSnapshot;
 
     public void setMultiSelectMode(boolean multiSelectMode) {
         context.setMultiSelectModeUI(isMultiSelectMode = multiSelectMode);
@@ -359,6 +361,16 @@ public class MainFilesArrayAdapter extends RecyclerView.Adapter<MainFilesArrayAd
      * from ls; plain listings compare the canonical path (java File follows
      * links for isDirectory/isFile, so this is display-only there).
      */
+    private boolean isSymlinkMemo(File f) {
+        if (f == null) return false;
+        String key = f.getPath();
+        Boolean cached = symlinkMemo.get(key);
+        if (cached != null) return cached;
+        boolean link = isSymlink(f);
+        symlinkMemo.put(key, link);
+        return link;
+    }
+
     static boolean isSymlink(File f) {
         if (f == null) return false;
         if (f instanceof ShizukuFile sf) return sf.isLink();
@@ -464,6 +476,7 @@ public class MainFilesArrayAdapter extends RecyclerView.Adapter<MainFilesArrayAd
     public MainFilesArrayAdapter(MainActivity context, Object[] values, Object parent, boolean pane1, boolean isInZip,
             String currentZipPath) {
         pinnedFolders = FolderPins.load(context);
+        manualHiddenSnapshot = new HashSet<>(new ListPrefs(context).manuallyHidden());
         final File[] prefetchChildren;
         if (!isInZip) {
             File[] sorted = Arrays.copyOf(values, values.length, File[].class);
@@ -767,7 +780,9 @@ public class MainFilesArrayAdapter extends RecyclerView.Adapter<MainFilesArrayAd
 
         holder.fileNameView.setText("");
         holder.fileDateView.setText("");
+        holder.fileDateView.setTag(null);
         holder.fileIconView.setImageDrawable(null);
+        holder.fileIconView.setTag(null);
         if (holder.appBadgeView != null) {
             holder.appBadgeView.setImageDrawable(null);
             holder.appBadgeView.setVisibility(View.GONE);
@@ -802,7 +817,7 @@ public class MainFilesArrayAdapter extends RecyclerView.Adapter<MainFilesArrayAd
                         holder.appBadgeView.setVisibility(View.VISIBLE);
                     }
                 } else if (holder.appBadgeView != null) {
-                    if (isSymlink(file)) {
+                    if (isSymlinkMemo(file)) {
                         holder.appBadgeView.setImageResource(R.drawable.ic_link_24);
                         holder.appBadgeView.setVisibility(View.VISIBLE);
                     } else if (file.getParent() != null) {
@@ -839,9 +854,9 @@ public class MainFilesArrayAdapter extends RecyclerView.Adapter<MainFilesArrayAd
         boolean isHidden = false;
         if (position > 0) {
             if (file != null) {
-                isHidden = file.getName().startsWith(".") || file.isHidden() || listPrefs.manuallyHidden().contains(file.getPath());
+                isHidden = file.getName().startsWith(".") || file.isHidden() || manualHiddenSnapshot.contains(file.getPath());
             } else if (entry != null) {
-                isHidden = entry.getName().startsWith(".") || listPrefs.manuallyHidden().contains(entry.getFullPath());
+                isHidden = entry.getName().startsWith(".") || manualHiddenSnapshot.contains(entry.getFullPath());
             }
         }
         if (isHidden) {
@@ -991,8 +1006,11 @@ final View.OnClickListener originalClickListener;
     }
 
     private RowMenuState buildRowMenuState(int finalPosition, File file, ZipEntryInfo entry,
-                                           String fileName, Object item) {
-        boolean multi = !selectedPositions.isEmpty();
+                                           String fileName, Object item,
+                                           Set<Integer> selectedSnapshot,
+                                           MainFilesArrayAdapter otherPaneAdapter,
+                                           Set<Integer> otherSelectedSnapshot) {
+        boolean multi = !selectedSnapshot.isEmpty();
         String direction = pane1 ? "->" : "<-";
         boolean canMutate = !isInZip || archiveMutable;
         List<FileMenuOrder.MenuItem> visibleMenu = new ArrayList<>();
@@ -1005,7 +1023,7 @@ final View.OnClickListener originalClickListener;
 
         final List<String> targetPaths = new ArrayList<>();
         if (multi) {
-            for (int bp : selectedPositions) {
+            for (int bp : selectedSnapshot) {
                 if (bp >= 0 && bp < values.length) {
                     Object obj = values[bp];
                     if (obj instanceof File) targetPaths.add(((File) obj).getPath());
@@ -1022,7 +1040,7 @@ final View.OnClickListener originalClickListener;
         List<File> foldersToPin = new ArrayList<>();
         if (!isInZip && isTargetFolder) {
             if (multi) {
-                for (int selected : selectedPositions)
+                for (int selected : selectedSnapshot)
                     if (selected > 0 && selected < values.length && values[selected] instanceof File folder)
                         foldersToPin.add(folder);
             } else if (file != null) foldersToPin.add(file);
@@ -1075,8 +1093,8 @@ final View.OnClickListener originalClickListener;
         if (!isInZip) {
             boolean canRestore = false;
             if (multi) {
-                canRestore = !selectedPositions.isEmpty();
-                for (int bp : selectedPositions) {
+                canRestore = !selectedSnapshot.isEmpty();
+                for (int bp : selectedSnapshot) {
                     if (bp < 0 || bp >= values.length || !(values[bp] instanceof File f)
                             || !BackupOpenPolicy.isBackupName(f.getName())) {
                         canRestore = false;
@@ -1093,7 +1111,8 @@ final View.OnClickListener originalClickListener;
 
         if (multi && !isInZip) {
             boolean allApks = true;
-            for (int bp : selectedPositions) {
+            for (int bp : selectedSnapshot) {
+                if (bp < 0 || bp >= values.length) continue;
                 Object selected = values[bp];
                 if (!(selected instanceof File) || !((File) selected).getName().toLowerCase(Locale.ENGLISH).endsWith(".apk")) {
                     allApks = false;
@@ -1106,7 +1125,8 @@ final View.OnClickListener originalClickListener;
                 visibleMenu.add(new FileMenuOrder.MenuItem(FileMenuOrder.BATCH_INSTALL, FileMenuOrder.labelFor(context, FileMenuOrder.BATCH_INSTALL, direction)));
             }
             boolean hasImage = false;
-            for (int bp : selectedPositions) {
+            for (int bp : selectedSnapshot) {
+                if (bp < 0 || bp >= values.length) continue;
                 Object selected = values[bp];
                 if (selected instanceof File && FileUtils.isImageFile(((File) selected).getName())) {
                     hasImage = true;
@@ -1133,10 +1153,10 @@ final View.OnClickListener originalClickListener;
             visibleMenu.add(new FileMenuOrder.MenuItem(FileMenuOrder.SPLIT, FileMenuOrder.labelFor(context, FileMenuOrder.SPLIT, direction)));
         }
 
-        if (multi && !isInZip && selectedPositions.size() >= 2) {
+        if (multi && !isInZip && selectedSnapshot.size() >= 2) {
             List<File> selectedFiles = new ArrayList<>();
             boolean allValidFiles = true;
-            for (int pos : selectedPositions) {
+            for (int pos : selectedSnapshot) {
                 if (pos >= 0 && pos < values.length && values[pos] instanceof File f) {
                     if (f.isFile() && !ApkIconHelper.isApkLikeFile(f.getName())) {
                         selectedFiles.add(f);
@@ -1154,15 +1174,14 @@ final View.OnClickListener originalClickListener;
             }
         }
 
-        RecyclerView.Adapter a = ((RecyclerView) context.findViewById(pane1 ? R.id.listViewPane2 : R.id.listViewPane1)).getAdapter();
         Object compareFile1 = null;
         Object compareFile2 = null;
         List<Object> dexCompareItems1 = null;
         List<Object> dexCompareItems2 = null;
         Object[] pair = null;
 
-        if (selectedPositions.size() == 2) {
-            Iterator<Integer> it = selectedPositions.iterator();
+        if (selectedSnapshot.size() == 2) {
+            Iterator<Integer> it = selectedSnapshot.iterator();
             int i1 = it.next();
             int i2 = it.next();
             if (i1 >= 0 && i1 < values.length && i2 >= 0 && i2 < values.length) {
@@ -1181,15 +1200,15 @@ final View.OnClickListener originalClickListener;
                     }
                 }
             }
-        } else if (a instanceof MainFilesArrayAdapter otherPaneAdapter) {
+        } else if (otherPaneAdapter != null) {
             dexCompareItems1 = collectDexCompareItems();
             dexCompareItems2 = otherPaneAdapter.collectDexCompareItems();
             if (dexCompareItems1 != null && dexCompareItems2 != null) {
                 visibleMenu.add(new FileMenuOrder.MenuItem(FileMenuOrder.CMP_DEX, FileMenuOrder.labelFor(context, FileMenuOrder.CMP_DEX, direction)));
             }
-            if (selectedPositions.size() == 1 && otherPaneAdapter.selectedPositions.size() == 1) {
-                int i1 = selectedPositions.iterator().next();
-                int i2 = otherPaneAdapter.selectedPositions.iterator().next();
+            if (selectedSnapshot.size() == 1 && otherSelectedSnapshot.size() == 1) {
+                int i1 = selectedSnapshot.iterator().next();
+                int i2 = otherSelectedSnapshot.iterator().next();
                 if (i1 >= 0 && i1 < values.length && i2 >= 0 && i2 < otherPaneAdapter.values.length) {
                     Object o1 = values[i1];
                     Object o2 = otherPaneAdapter.values[i2];
@@ -1229,7 +1248,8 @@ final View.OnClickListener originalClickListener;
         final List<File> pluginFiles = new ArrayList<>();
         if (!isInZip) {
             if (multi) {
-                for (int fp : selectedPositions) {
+                for (int fp : selectedSnapshot) {
+                    if (fp < 0 || fp >= values.length) continue;
                     Object o = values[fp];
                     if (o instanceof File) pluginFiles.add((File) o);
                 }
@@ -1739,10 +1759,17 @@ final View.OnClickListener originalClickListener;
 
         final int statePosition = menuPosition;
         final Object stateItem = selected;
+        final RecyclerView otherRv = context.findViewById(pane1 ? R.id.listViewPane2 : R.id.listViewPane1);
+        final RecyclerView.Adapter<?> otherRaw = otherRv != null ? otherRv.getAdapter() : null;
+        final MainFilesArrayAdapter otherPaneSnapshot =
+                otherRaw instanceof MainFilesArrayAdapter mfa ? mfa : null;
+        final Set<Integer> otherSelectedSnapshot =
+                otherPaneSnapshot != null ? new HashSet<>(otherPaneSnapshot.selectedPositions) : Collections.emptySet();
         AppExecutors.io().execute(() -> {
             try {
                 if (!selectionSnapshot.equals(selectedPositions)) return;
-                RowMenuState state = buildRowMenuState(statePosition, file, entry, fileName, stateItem);
+                RowMenuState state = buildRowMenuState(statePosition, file, entry, fileName, stateItem,
+                        selectionSnapshot, otherPaneSnapshot, otherSelectedSnapshot);
                 if (!state.multi) return;
                 AppExecutors.runOnUiIfAlive(context, () -> {
                     if (!isCurrentPaneAdapter()
@@ -1813,9 +1840,18 @@ final View.OnClickListener originalClickListener;
         } else if (file != null)
             context.setCurrentFolder(file.getParentFile(), getOldValues());
 
+        final Set<Integer> selectedSnapshot = new HashSet<>(selectedPositions);
+        final RecyclerView otherRv = context.findViewById(pane1 ? R.id.listViewPane2 : R.id.listViewPane1);
+        final RecyclerView.Adapter<?> otherRaw = otherRv != null ? otherRv.getAdapter() : null;
+        final MainFilesArrayAdapter otherPaneSnapshot =
+                otherRaw instanceof MainFilesArrayAdapter mfa ? mfa : null;
+        final Set<Integer> otherSelectedSnapshot =
+                otherPaneSnapshot != null ? new HashSet<>(otherPaneSnapshot.selectedPositions) : Collections.emptySet();
+
         AppExecutors.io().execute(() -> {
             try {
-                RowMenuState s = buildRowMenuState(finalPosition, file, entry, fileName, item);
+                RowMenuState s = buildRowMenuState(finalPosition, file, entry, fileName, item,
+                        selectedSnapshot, otherPaneSnapshot, otherSelectedSnapshot);
 
                 // Long-press Copy/Move: copy or move the selection into the
                 // SAME pane â€” the user navigates folders there and pastes via
@@ -2009,7 +2045,7 @@ final View.OnClickListener originalClickListener;
             selectedPositions.add(position);
             updateFolderCountOnMainScreen(position);
         }
-        notifyDataSetChanged();
+        notifyItemChanged(position);
     }
 
     public List<Object> getSelectedFiles() {

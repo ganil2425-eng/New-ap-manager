@@ -2546,15 +2546,21 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         View buildButton = findViewById(R.id.build);
         boolean xml = false;
         boolean json = false;
-        boolean hasManifest = Arrays.binarySearch(files, new File(folder, "AndroidManifest.xml")) >= 0;
-        boolean hasApktoolYml = Arrays.binarySearch(files, new File(folder, "apktool.yml")) >= 0;
-        boolean hasCode = Arrays.binarySearch(files, new File(folder, "classes.dex")) >= 0
-                || Arrays.binarySearch(files, new File(folder, "classes")) >= 0
-                || Arrays.binarySearch(files, new File(folder, "smali")) >= 0;
-        boolean hasRes = (xml = Arrays.binarySearch(files, new File(folder, "resources")) >= 0 || Arrays.binarySearch(files, new File(folder, "res")) >= 0)
-                || (json = Arrays.binarySearch(files, new File(folder, "uncompressed-files.json")) >= 0)
-                || (Arrays.binarySearch(files, new File(folder, "resources.arsc")) >= 0)
-                || hasApktoolYml;
+        boolean hasManifest = false;
+        boolean hasApktoolYml = false;
+        boolean hasCode = false;
+        boolean hasArsc = false;
+        for (File f : files) {
+            if (f == null) continue;
+            String name = f.getName();
+            if ("AndroidManifest.xml".equals(name)) hasManifest = true;
+            else if ("apktool.yml".equals(name)) hasApktoolYml = true;
+            else if ("classes.dex".equals(name) || "classes".equals(name) || "smali".equals(name)) hasCode = true;
+            else if ("resources".equals(name) || "res".equals(name)) xml = true;
+            else if ("uncompressed-files.json".equals(name)) json = true;
+            else if ("resources.arsc".equals(name)) hasArsc = true;
+        }
+        boolean hasRes = xml || json || hasArsc || hasApktoolYml;
         if (hasManifest && (hasCode || hasApktoolYml) && hasRes) {
             buildButton.setVisibility(View.VISIBLE);
             final boolean finalXml = xml;
@@ -4294,21 +4300,28 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
                     getIntent().removeExtra("locatePath");
                 } catch (Exception ignored) {
                 }
-                File target = new File(locate);
-                boolean isDir = PrivilegeManager.Files.isDirectory(this, target.getAbsolutePath());
-                boolean isFile = !isDir && (PrivilegeManager.Files.isFile(this, target.getAbsolutePath()) || target.getParentFile() != null);
-                File folder = isFile ? target.getParentFile() : target;
-                boolean reachable = folder != null && (folder.exists()
-                        || PrivilegeManager.Files.exists(this, folder.getAbsolutePath()));
-                if (reachable) {
-                    loadFolderInPane(folder, true);
-                    if (isFile) {
-                        final String itemName = target.getName();
-                        highlightAndFocusItem(true, itemName);
-                        handler.postDelayed(() -> highlightAndFocusItem(true, itemName), 350);
-                    }
-                    Extensions.showMessage(this, rss.getString(R.string.loaded_X, SafFile.displayPathOf(SafFs.wrap(target))));
-                }
+                final File target = new File(locate);
+                AppExecutors.io().execute(() -> {
+                    boolean isDir = PrivilegeManager.Files.isDirectory(this, target.getAbsolutePath());
+                    boolean isFile = !isDir && PrivilegeManager.Files.isFile(this, target.getAbsolutePath());
+                    File folder = isDir ? target : (isFile ? target.getParentFile() : target.getParentFile());
+                    boolean reachable = folder != null && (folder.exists()
+                            || PrivilegeManager.Files.exists(this, folder.getAbsolutePath()));
+                    if (!reachable) return;
+                    final boolean finalIsFile = isFile;
+                    final File finalFolder = folder;
+                    AppExecutors.runOnUiIfAlive(this, () -> {
+                        loadFolderInPane(finalFolder, true);
+                        if (finalIsFile) {
+                            final String itemName = target.getName();
+                            highlightAndFocusItem(true, itemName);
+                            if (handler != null) {
+                                handler.postDelayed(() -> highlightAndFocusItem(true, itemName), 350);
+                            }
+                        }
+                        Extensions.showMessage(this, rss.getString(R.string.loaded_X, SafFile.displayPathOf(SafFs.wrap(target))));
+                    });
+                });
             }
         } catch (Exception ignored) {
         }
@@ -4424,6 +4437,8 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
         }
         legacyResetDialog = null;
         stopBatteryMonitor();
+        if (handler != null) handler.removeCallbacksAndMessages(null);
+        overlayImageCallback = null;
         // Drop any in-flight background listing so it never touches dead views.
         invalidatePaneLoad(true);
         invalidatePaneLoad(false);
@@ -4434,16 +4449,20 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
             statsExecutor.shutdownNow();
         } catch (Exception ignored) {
         }
-        try {
-            File cache = getCacheDir();
-            File[] kids = cache.listFiles();
-            if (kids != null) {
-                for (File k : kids) {
-                    if (k.getName().equals("root_staging")) continue;
-                    FileUtil.deleteDirectory(k);
+        if (isFinishing() && !isChangingConfigurations()) {
+            final File cache = getCacheDir();
+            AppExecutors.io().execute(() -> {
+                try {
+                    File[] kids = cache.listFiles();
+                    if (kids != null) {
+                        for (File k : kids) {
+                            if (k.getName().equals("root_staging")) continue;
+                            FileUtil.deleteDirectory(k);
+                        }
+                    }
+                } catch (Exception ignored) {
                 }
-            }
-        } catch (Exception ignored) {
+            });
         }
         sidebar.unregister();
         if (isServiceBound) {
@@ -4774,51 +4793,55 @@ public class MainActivity extends BaseActivity implements PaneNavigationControll
 
     private void updateBatteryStatus() {
         if (batteryMonitorText == null) return;
-        try {
-            Intent batteryIntent = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-            if (batteryIntent == null) return;
+        AppExecutors.io().execute(() -> {
+            try {
+                Intent batteryIntent = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                if (batteryIntent == null) return;
 
-            int rawTemp = batteryIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0);
-            float tempC = rawTemp / 10.0f;
-            if (tempC <= 0.0f) {
-                try (BufferedReader reader = new BufferedReader(new FileReader("/sys/class/power_supply/battery/temp"))) {
-                    String line = reader.readLine();
-                    if (line != null) {
-                        int t = Integer.parseInt(line.trim());
-                        tempC = t > 100 ? t / 10.0f : (float) t;
+                int rawTemp = batteryIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0);
+                float tempC = rawTemp / 10.0f;
+                if (tempC <= 0.0f) {
+                    try (BufferedReader reader = new BufferedReader(new FileReader("/sys/class/power_supply/battery/temp"))) {
+                        String line = reader.readLine();
+                        if (line != null) {
+                            int t = Integer.parseInt(line.trim());
+                            tempC = t > 100 ? t / 10.0f : (float) t;
+                        }
+                    } catch (Exception ignored) {
                     }
-                } catch (Exception ignored) {
                 }
-            }
 
-            int voltMv = batteryIntent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0);
-            if (voltMv > 100000) voltMv /= 1000;
-            if (voltMv <= 0) {
-                try (BufferedReader reader = new BufferedReader(new FileReader("/sys/class/power_supply/battery/voltage_now"))) {
-                    String line = reader.readLine();
-                    if (line != null) {
-                        int v = Integer.parseInt(line.trim());
-                        voltMv = v > 100000 ? v / 1000 : v;
+                int voltMv = batteryIntent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0);
+                if (voltMv > 100000) voltMv /= 1000;
+                if (voltMv <= 0) {
+                    try (BufferedReader reader = new BufferedReader(new FileReader("/sys/class/power_supply/battery/voltage_now"))) {
+                        String line = reader.readLine();
+                        if (line != null) {
+                            int v = Integer.parseInt(line.trim());
+                            voltMv = v > 100000 ? v / 1000 : v;
+                        }
+                    } catch (Exception ignored) {
                     }
-                } catch (Exception ignored) {
                 }
+
+                int status = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN);
+                boolean isCharging = (status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL);
+
+                BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+                int curMa = readBatteryCurrent(bm, isCharging);
+
+                float watts = (Math.abs(curMa) * (voltMv > 0 ? voltMv : 4000)) / 1000000.0f;
+                final String text = String.format(Locale.US, "%.1f\u00B0C  %d mA (%.1fW)", tempC, curMa, watts);
+                AppExecutors.runOnUiIfAlive(this, () -> {
+                    if (batteryMonitorText == null || !isRightDrawerOpen) return;
+                    batteryMonitorText.setText(text);
+                    if (batteryMonitorText.getVisibility() != View.VISIBLE) {
+                        batteryMonitorText.setVisibility(View.VISIBLE);
+                    }
+                });
+            } catch (Exception ignored) {
             }
-
-            int status = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN);
-            boolean isCharging = (status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL);
-
-            BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
-            int curMa = readBatteryCurrent(bm, isCharging);
-
-            float watts = (Math.abs(curMa) * (voltMv > 0 ? voltMv : 4000)) / 1000000.0f;
-
-            String text = String.format(Locale.US, "%.1f\u00B0C  %d mA (%.1fW)", tempC, curMa, watts);
-            batteryMonitorText.setText(text);
-            if (batteryMonitorText.getVisibility() != View.VISIBLE) {
-                batteryMonitorText.setVisibility(View.VISIBLE);
-            }
-        } catch (Exception ignored) {
-        }
+        });
     }
 
     public void showHiddenFilesMenu(View anchor) {

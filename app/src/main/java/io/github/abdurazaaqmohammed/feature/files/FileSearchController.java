@@ -452,6 +452,8 @@ public class FileSearchController {
         });
     }
 
+    private final long[] lastHitUiUpdate = new long[1];
+
     private void publishSearchHit(List<String> matchedNames, File file, int totalFound,
                                   TextView checkingView, TextView countView, TextView previewView,
                                   boolean updateChecking) {
@@ -459,13 +461,17 @@ public class FileSearchController {
         synchronized (matchedNames) {
             if (matchedNames.size() >= 10) matchedNames.remove(0);
             matchedNames.add(name);
+            long now = System.currentTimeMillis();
+            if (totalFound > 1 && now - lastHitUiUpdate[0] < 100L) return;
+            lastHitUiUpdate[0] = now;
             StringBuilder sb = new StringBuilder();
             for (String n : matchedNames) {
                 if (sb.length() > 0) sb.append("\n");
-                sb.append("â€¢ ").append(n);
+                sb.append("• ").append(n);
             }
             String preview = sb.toString();
             activity.handler.post(() -> {
+                if (activity.isFinishing() || activity.isDestroyed()) return;
                 if (updateChecking) checkingView.setText(name);
                 countView.setText("Found: " + totalFound);
                 previewView.setText(preview);

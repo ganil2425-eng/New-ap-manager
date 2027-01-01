@@ -168,10 +168,10 @@ public class AppRecyclerViewAdapter extends RecyclerView.Adapter<AppRecyclerView
         holder.appName.setVisibility(View.VISIBLE);
         StringBuilder sub = new StringBuilder(appInfo.packageName);
         if (appInfo.versionName != null && !appInfo.versionName.isEmpty()) {
-            sub.append(" â€¢ v").append(appInfo.versionName);
+            sub.append(" • v").append(appInfo.versionName);
         }
         if (appInfo.totalSize > 0) {
-            sub.append(" â€¢ ").append(Formatter.formatFileSize(
+            sub.append(" • ").append(Formatter.formatFileSize(
                     holder.packageNameView.getContext(),
                     appInfo.totalSize));
         }

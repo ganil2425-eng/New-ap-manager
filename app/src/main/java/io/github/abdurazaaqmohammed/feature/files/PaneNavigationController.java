@@ -41,11 +41,11 @@ public class PaneNavigationController {
     }
 
     public boolean navigateBack(boolean pane1) {
-        String suffix = " (Search Results)";
+        String suffix = " - Search results";
         String s = host.shownPath();
         // We should not add search results on history but look for better way to do this
         if (s.endsWith(suffix)) {
-            host.loadFolder(new File(s.replace(suffix, "")), pane1, false);
+            host.loadFolder(new File(s.substring(0, s.length() - suffix.length())), pane1, false);
             return true;
         } else {
             List<NavigationHistoryEntry> history = historyFor(pane1);

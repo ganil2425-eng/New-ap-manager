@@ -20,6 +20,7 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import io.github.abdurazaaqmohammed.util.archive.ZipCompat;
+import io.github.abdurazaaqmohammed.util.io.FileUtils;
 import io.github.abdurazaaqmohammed.util.nativecore.RustFastCore;
 
 /**
@@ -93,6 +94,7 @@ public final class FileSearch {
             boolean subfolders, boolean mCase, boolean regex, Pattern pattern,
             String textInside, long minSize, long maxSize, Function<File, File[]> lister, SearchCallback callback) {
         if (callback != null && callback.isCancelled()) return;
+        if (results.size() >= MAX_HITS) return;
         if (callback != null) callback.onFolderEntered(dir);
         File[] files = dir.listFiles();
         if (files == null) {
@@ -102,33 +104,41 @@ public final class FileSearch {
             }
             if (files == null) return;
         }
+        String normTextInside = (textInside != null && !textInside.isEmpty())
+                ? (mCase ? textInside : textInside.toLowerCase(Locale.ROOT))
+                : null;
         for (File f : files) {
             if (callback != null && callback.isCancelled()) return;
+            if (results.size() >= MAX_HITS) return;
             if (callback != null) callback.onFileChecking(f);
+            boolean isDir = f.isDirectory();
+            boolean isFile = !isDir && f.isFile();
             boolean matchName;
             String name = f.getName();
             if (pattern != null) {
                 matchName = pattern.matcher(name).find();
             } else {
-                matchName = mCase ? name.contains(query) : name.toLowerCase().contains(query);
+                matchName = mCase ? name.contains(query) : name.toLowerCase(Locale.ROOT).contains(query);
             }
 
+            long len = -1;
             boolean matchSize = true;
-            if (f.isFile() && (minSize != -1 || maxSize != -1)) {
-                long len = f.length();
+            if (isFile && (minSize != -1 || maxSize != -1)) {
+                len = f.length();
                 if (minSize != -1 && len < minSize) matchSize = false;
                 if (maxSize != -1 && len > maxSize) matchSize = false;
             }
 
             boolean matchText = true;
-            if (f.isFile() && textInside != null && !textInside.isEmpty()) {
+            if (isFile && normTextInside != null) {
                 matchText = false;
-                if (f.length() < 10485760) { // Limit to 10MB files to prevent OOM
+                if (len < 0) len = f.length();
+                if (len < 10485760) { // Limit to 10MB files to prevent OOM
                     try (BufferedReader br = new BufferedReader(new FileReader(f))) {
                         String line;
                         while ((line = br.readLine()) != null) {
-                            if (mCase ? line.contains(textInside)
-                                    : line.toLowerCase().contains(textInside.toLowerCase())) {
+                            if (mCase ? line.contains(normTextInside)
+                                    : line.toLowerCase(Locale.ROOT).contains(normTextInside)) {
                                 matchText = true;
                                 break;
                             }
@@ -143,7 +153,7 @@ public final class FileSearch {
                 if (callback != null) callback.onFileFound(f, results.size());
             }
 
-            if (subfolders && f.isDirectory()) {
+            if (subfolders && isDir && !FileUtils.isSymlink(f)) {
                 searchRecursive(f, results, query, subfolders, mCase, regex,
                         pattern, textInside, minSize, maxSize, lister, callback);
             }
@@ -473,6 +483,7 @@ public final class FileSearch {
         }
         for (net.lingala.zip4j.model.FileHeader fh : headers) {
             if (callback != null && callback.isCancelled()) break;
+            if (results.size() >= MAX_HITS) break;
             String rawName = fh.getFileName().replace('\\', '/');
             if (!prefix.isEmpty() && !rawName.startsWith(prefix)) continue;
 
@@ -482,7 +493,7 @@ public final class FileSearch {
             }
 
             boolean isDir = fh.isDirectory() || rawName.endsWith("/");
-            String cleaned = isDir ? rawName.replaceAll("/+$", "") : rawName;
+            String cleaned = isDir ? stripTrailingSlashes(rawName) : rawName;
             String fileName = cleaned.isEmpty() ? "/" : cleaned.substring(cleaned.lastIndexOf('/') + 1);
 
             if (callback != null) {
@@ -507,13 +518,14 @@ public final class FileSearch {
             boolean matchText = true;
             if (!isDir && textInside != null && !textInside.isEmpty()) {
                 matchText = false;
+                String normZipText = matchCase ? textInside : textInside.toLowerCase(Locale.ROOT);
                 if (len >= 0 && len < 10485760) {
                     try (BufferedReader br = new BufferedReader(
                             new InputStreamReader(ZipCompat.openEntry(zipFile, rawName), StandardCharsets.UTF_8))) {
                         String line;
                         while ((line = br.readLine()) != null) {
-                            if (matchCase ? line.contains(textInside)
-                                    : line.toLowerCase(Locale.ROOT).contains(textInside.toLowerCase(Locale.ROOT))) {
+                            if (matchCase ? line.contains(normZipText)
+                                    : line.toLowerCase(Locale.ROOT).contains(normZipText)) {
                                 matchText = true;
                                 break;
                             }
@@ -535,6 +547,12 @@ public final class FileSearch {
             }
         }
         return results;
+    }
+
+    private static String stripTrailingSlashes(String s) {
+        int end = s.length();
+        while (end > 0 && s.charAt(end - 1) == '/') end--;
+        return end == s.length() ? s : s.substring(0, end);
     }
 }
 

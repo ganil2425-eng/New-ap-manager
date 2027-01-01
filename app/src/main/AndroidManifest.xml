@@ -91,7 +91,7 @@
            android:icon="@mipmap/ic_launcher"
            android:label="AP Manager">
         <activity
-            android:theme="@style/Theme.MPManager.Splash"
+            android:theme="@style/Theme.Material3.DayNight.NoActionBar"
             android:name="io.github.abdurazaaqmohammed.ui.main.MainActivity"
             android:launchMode="singleTop"
             android:alwaysRetainTaskState="true"

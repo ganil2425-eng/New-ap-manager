@@ -1963,6 +1963,24 @@ public class SettingsController {
         if (btnClear == null) return;
 
         updateCacheSizeDisplay(cacheDesc);
+        btnClear.setOnLongClickListener(v -> {
+            io.github.abdurazaaqmohammed.ui.main.EngineDiagnosticsDialog.show(activity);
+            return true;
+        });
+        if (btnClear.getParent() instanceof LinearLayout parent && parent.findViewWithTag("engine_diag_btn") == null) {
+            com.google.android.material.button.MaterialButton diagBtn =
+                    new com.google.android.material.button.MaterialButton(activity, null,
+                            com.google.android.material.R.attr.materialButtonOutlinedStyle);
+            diagBtn.setTag("engine_diag_btn");
+            diagBtn.setText("Engine Status & Diagnostics");
+            diagBtn.setAllCaps(false);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = Math.round(8 * activity.getResources().getDisplayMetrics().density);
+            diagBtn.setOnClickListener(v ->
+                    io.github.abdurazaaqmohammed.ui.main.EngineDiagnosticsDialog.show(activity));
+            parent.addView(diagBtn, lp);
+        }
 
         btnClear.setOnClickListener(v -> {
             AppExecutors.io().execute(() -> {

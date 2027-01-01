@@ -418,12 +418,33 @@ public final class OfflineAiStudioDialog {
                             + "   - Maps Billing/Ad/RASP SDKs, SharedPrefs/Intent flags, VerifyError/LinkageError/SecurityException crashes & ARM64 opcodes.\n\n"
                             + "2. External 50-500 MB GGUF Model (Recommended for Deep Offline Chat):\n"
                             + "   - Best under 500 MB: Qwen2.5-Coder-0.5B-Instruct-Q4_K_M.gguf (~390 MB) or SmolLM2-360M-Instruct-Q4_K_M.gguf (~260 MB).\n"
+                            + "   - Better Q&A (4-8 GB RAM): Qwen2.5-1.5B-Instruct-Q4_K_M.gguf (~1 GB) or Llama-3.2-1B-Instruct-Q4_K_M.gguf (~700 MB).\n"
                             + "   - Run in Termux: ./llama-server -m qwen2.5-coder-0.5b-q4_k_m.gguf -c 2048 --port 8080\n"
-                            + "   - Then return to Tab 0 and tap 'Ask 127.0.0.1 GGUF' (saves endpoint automatically).\n\n"
+                            + "   - Tap 'Test Local LLM' chip below to verify connection, then return to Tab 0 and tap 'Ask 127.0.0.1 GGUF'.\n\n"
                             + "3. Online Multi-API AI (Gemini / OpenAI / Groq / OpenRouter):\n"
                             + "   - Current Key: " + (key == null || key.trim().isEmpty() ? "(Not set)" : "(Configured)") + "\n"
                             + "   - Default Gemini Model: " + model + "\n"
                             + "   - Tap 'Editor AI Settings' below to configure API key.");
+                    quickRow.removeAllViews();
+                    quickScroll.setVisibility(View.VISIBLE);
+                    addQuickChip(activity, quickRow, "Test Local LLM", () -> {
+                        String epUrl = localEndpointEt.getText() != null && !localEndpointEt.getText().toString().trim().isEmpty()
+                                ? localEndpointEt.getText().toString().trim()
+                                : OfflineReAiEngine.DEFAULT_LOCAL_ENDPOINT;
+                        ep.edit().putString("local_gguf_endpoint", epUrl).apply();
+                        outputTv.setText("Checking " + epUrl + " ...");
+                        AppExecutors.io().execute(() -> {
+                            String result;
+                            try {
+                                result = OfflineReAiEngine.probeLocalLoopbackLlm(epUrl);
+                            } catch (Exception ex) {
+                                result = "Offline / Not reachable: " + ex.getMessage()
+                                        + "\n\nStart llama-server in Termux and tap 'Test Local LLM' again.";
+                            }
+                            final String msg = result;
+                            AppExecutors.runOnUiIfAlive(activity, () -> outputTv.setText(msg));
+                        });
+                    });
                 }
             }
             @Override public void onTabUnselected(TabLayout.Tab tab) {}

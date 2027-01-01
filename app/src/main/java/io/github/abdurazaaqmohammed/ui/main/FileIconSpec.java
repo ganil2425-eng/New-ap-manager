@@ -254,7 +254,13 @@ public record FileIconSpec(int glyph, int background, int foreground, int label)
             bounds.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
-            Bitmap bitmap = BitmapFactory.decodeFile(file.getAbsolutePath());
+            int sample = 1;
+            while (bounds.outWidth / (sample * 2) >= 192 || bounds.outHeight / (sample * 2) >= 192) {
+                sample *= 2;
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            Bitmap bitmap = BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
             if (bitmap == null) return null;
             PACK_BITMAPS.put(cacheKey, bitmap);
             return bitmap;

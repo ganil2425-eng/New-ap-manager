@@ -8,7 +8,7 @@ import java.util.function.LongConsumer;
 
 /** Complete a channel copy even when Android's sendfile/transferTo makes no progress. */
 final class FileChannelCopy {
-    private static final long SYNC_WINDOW = 2L * 1024L * 1024L;
+    private static final long SYNC_WINDOW = 32L * 1024L * 1024L;
 
     private FileChannelCopy() {
     }

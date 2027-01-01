@@ -42,31 +42,59 @@ JNIEXPORT jint JNICALL
 Java_io_github_abdurazaaqmohammed_util_archive_Aapt2Jni_runNative(
         JNIEnv *env, jclass clazz, jstring jlib, jobjectArray jargs,
         jstring jlog, jstring jcwd, jlong offset) {
-    const char *lib = (*env)->GetStringUTFChars(env, jlib, NULL);
-    const char *log = (*env)->GetStringUTFChars(env, jlog, NULL);
-    const char *cwd = (*env)->GetStringUTFChars(env, jcwd, NULL);
+    const char *lib = jlib ? (*env)->GetStringUTFChars(env, jlib, NULL) : NULL;
+    const char *log = jlog ? (*env)->GetStringUTFChars(env, jlog, NULL) : NULL;
+    const char *cwd = jcwd ? (*env)->GetStringUTFChars(env, jcwd, NULL) : NULL;
+    if (lib == NULL || log == NULL || jargs == NULL) {
+        if (lib) (*env)->ReleaseStringUTFChars(env, jlib, lib);
+        if (log) (*env)->ReleaseStringUTFChars(env, jlog, log);
+        if (cwd) (*env)->ReleaseStringUTFChars(env, jcwd, cwd);
+        return -111;
+    }
     jsize count = (*env)->GetArrayLength(env, jargs);
     char **argv = calloc((size_t) count + 1, sizeof(char *));
-    if (argv == NULL) return -110;
+    if (argv == NULL) {
+        (*env)->ReleaseStringUTFChars(env, jlib, lib);
+        (*env)->ReleaseStringUTFChars(env, jlog, log);
+        if (cwd) (*env)->ReleaseStringUTFChars(env, jcwd, cwd);
+        return -110;
+    }
+    jsize populated = 0;
+    int rc = 0;
+    void *handle = NULL;
     for (jsize i = 0; i < count; i++) {
         jstring item = (jstring) (*env)->GetObjectArrayElement(env, jargs, i);
+        if (item == NULL) {
+            rc = -112;
+            goto cleanup;
+        }
         argv[i] = (char *) (*env)->GetStringUTFChars(env, item, NULL);
+        (*env)->DeleteLocalRef(env, item);
+        if (argv[i] == NULL) {
+            rc = -110;
+            goto cleanup;
+        }
+        populated++;
     }
     argv[count] = NULL;
 
-    void *handle = dlopen(lib, RTLD_NOW | RTLD_LOCAL);
+    handle = dlopen(lib, RTLD_NOW | RTLD_LOCAL);
     if (handle == NULL) {
         FILE *out = fopen(log, "w");
         if (out != NULL) {
             fprintf(out, "dlopen failed: %s", dlerror());
             fclose(out);
         }
-        return -100;
+        rc = -100;
+        goto cleanup;
     }
     const char *slash = strrchr(lib, '/');
     struct base_search search = {slash ? slash + 1 : lib, 0};
     dl_iterate_phdr(find_base, &search);
-    if (search.base == 0) return -101;
+    if (search.base == 0) {
+        rc = -101;
+        goto cleanup;
+    }
 
     pid_t pid = fork();
     if (pid == 0) {
@@ -85,9 +113,9 @@ Java_io_github_abdurazaaqmohammed_util_archive_Aapt2Jni_runNative(
         }
         int (*main_fn)(int, char **, char **) =
                 (int (*)(int, char **, char **)) (search.base + (uintptr_t) offset);
-        int rc = main_fn((int) count, argv, environ);
+        int child_rc = main_fn((int) count, argv, environ);
         fflush(NULL);
-        _exit(rc);
+        _exit(child_rc);
     }
 
     int status = 0;
@@ -95,7 +123,6 @@ Java_io_github_abdurazaaqmohammed_util_archive_Aapt2Jni_runNative(
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
         }
     }
-    int rc;
     if (pid <= 0) {
         rc = -102;
     } else if (WIFEXITED(status)) {
@@ -103,14 +130,18 @@ Java_io_github_abdurazaaqmohammed_util_archive_Aapt2Jni_runNative(
     } else {
         rc = 128 + WTERMSIG(status);
     }
-    for (jsize i = 0; i < count; i++) {
+cleanup:
+    for (jsize i = 0; i < populated; i++) {
         jstring item = (jstring) (*env)->GetObjectArrayElement(env, jargs, i);
-        (*env)->ReleaseStringUTFChars(env, item, argv[i]);
-        (*env)->DeleteLocalRef(env, item);
+        if (item != NULL) {
+            (*env)->ReleaseStringUTFChars(env, item, argv[i]);
+            (*env)->DeleteLocalRef(env, item);
+        }
     }
     free(argv);
+    if (handle != NULL) dlclose(handle);
     (*env)->ReleaseStringUTFChars(env, jlib, lib);
     (*env)->ReleaseStringUTFChars(env, jlog, log);
-    (*env)->ReleaseStringUTFChars(env, jcwd, cwd);
+    if (cwd != NULL) (*env)->ReleaseStringUTFChars(env, jcwd, cwd);
     return rc;
 }

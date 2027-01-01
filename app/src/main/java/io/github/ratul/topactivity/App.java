@@ -71,6 +71,19 @@ public class App extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        if (com.apmanager.app.BuildConfig.DEBUG) {
+            android.os.StrictMode.setThreadPolicy(new android.os.StrictMode.ThreadPolicy.Builder()
+                    .detectDiskReads()
+                    .detectDiskWrites()
+                    .detectNetwork()
+                    .penaltyLog()
+                    .build());
+            android.os.StrictMode.setVmPolicy(new android.os.StrictMode.VmPolicy.Builder()
+                    .detectLeakedClosableObjects()
+                    .detectActivityLeaks()
+                    .penaltyLog()
+                    .build());
+        }
         instance = this;
         ServiceLocator.init(this);
         // APK tools can be opened directly without starting MainActivity first.

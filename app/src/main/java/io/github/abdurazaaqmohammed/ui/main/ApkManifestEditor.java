@@ -1169,8 +1169,10 @@ public class ApkManifestEditor {
         if (entries == null) throw new IOException(rss.getString(R.string.me_decode_fail));
 
         boolean found = false;
+        int colon = attrName.indexOf(':');
+        String matchToken = colon >= 0 ? attrName.substring(colon + 1) : attrName;
         for (XMLEntry e : entries) {
-            if (e.getTag().contains(attrName.split(":")[1])) {
+            if (e.getTag().contains(matchToken)) {
                 if (isInlinedElement(e)) setInlineAttr(e, attrName, newValue);
                 else e.setValue(newValue);
                 found = true;
@@ -1186,7 +1188,7 @@ public class ApkManifestEditor {
     public void removeManifestAttr(File apkFile, String attrName) throws Exception {
         List<XMLEntry> entries = decodeManifest(apkFile);
         if (entries == null) throw new IOException(rss.getString(R.string.me_decode_fail));
-        for (int i = 0, listSize = entries.size(); i < listSize; i++) {
+        for (int i = entries.size() - 1; i >= 0; i--) {
             XMLEntry item = entries.get(i);
             if (!item.getTag().contains(attrName)) continue;
             // An inlined line holds the whole element; deleting the row would
@@ -1552,19 +1554,26 @@ public class ApkManifestEditor {
                                 AppExecutors.io().execute(() -> {
                                     try {
                                         int changed = 0;
+                                        List<String> failedAttrs = new ArrayList<>();
                                         for (int i = 0; i < attrs.length; i++) {
                                             if (boxes[i].isChecked() == current[i]) continue;
                                             try {
                                                 writeManifestAttrValue(apkFile, attrs[i], Boolean.toString(boxes[i].isChecked()));
                                                 changed++;
-                                            } catch (Exception ignored) {
+                                            } catch (Exception ex) {
+                                                failedAttrs.add(attrs[i] + ": " + (ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName()));
                                             }
                                         }
                                         if (changed > 0 && sign[0]) wrapper[0].signApk(apkFile);
                                         pm2.dismiss();
                                         int done = changed;
+                                        String failSummary = failedAttrs.isEmpty() ? null : String.join("\n• ", failedAttrs);
                                         context.handler.post(() -> {
-                                            Extensions.showMessage(context, rss.getString(R.string.me_toggles_applied, done));
+                                            String msg = rss.getString(R.string.me_toggles_applied, done);
+                                            if (failSummary != null) {
+                                                msg = msg + "\n\nFailed:\n• " + failSummary;
+                                            }
+                                            Extensions.showMessage(context, msg);
                                             try { context.refreshAllPanes(); }
                                             catch (Exception ignored) {
                                                 context.loadFolderInPane(apkFile.getParentFile(), true);

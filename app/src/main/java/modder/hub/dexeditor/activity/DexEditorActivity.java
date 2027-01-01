@@ -143,6 +143,7 @@ import modder.hub.dexeditor.fragment.SmaliMethodFieldListFragment;
 import modder.hub.dexeditor.model.TreeNode;
 import modder.hub.dexeditor.smali.DexPatchSuggester;
 import modder.hub.dexeditor.smali.JavaPatchBridge;
+import modder.hub.dexeditor.smali.JavaToSmaliCompiler;
 import modder.hub.dexeditor.smali.SharedSmaliUtils;
 import modder.hub.dexeditor.smali.Smali2Java;
 import modder.hub.dexeditor.smali.SmaliHelper;
@@ -1761,7 +1762,7 @@ public class DexEditorActivity extends BaseActivity {
         CodeEditor smaliEditor = fragment.getEditor();
 
         // set dynamic hint
-        String hint = "1â‹¯" + smaliEditor.getLineCount();
+        String hint = "1…" + smaliEditor.getLineCount();
         editText.setHint(hint);
 
         MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this)
@@ -2674,11 +2675,19 @@ public class DexEditorActivity extends BaseActivity {
                     if (tab.type == 1) {
                         String currentSmali = readClassSmaliFromTree(tab.className);
                         JavaPatchBridge.PatchResult res = JavaPatchBridge.applyJavaEditsToSmali(tab.originalContent, code, currentSmali);
-                        if (!res.patched) {
-                            throw new IllegalStateException(res.failureReason);
+                        String nextSmali = res.patched ? res.patchedSmali : null;
+                        if (nextSmali == null) {
+                            JavaToSmaliCompiler.CompileResult compiled =
+                                    JavaToSmaliCompiler.compileToSmali(DexEditorActivity.this, tab.className, code, dexVersion);
+                            if (compiled.compiled) {
+                                nextSmali = compiled.smali;
+                            } else {
+                                throw new IllegalStateException(
+                                        compiled.available ? compiled.error : res.failureReason + "\n\n" + compiled.error);
+                            }
                         }
-                        if (!classTree.isSameAsCachedSmali(tab.className, res.patchedSmali)) {
-                            classTree.saveClassDefIfChanged(Smali.assemble(res.patchedSmali, SharedSmaliUtils.ASSEMBLE_OPTIONS, dexVersion), res.patchedSmali);
+                        if (!classTree.isSameAsCachedSmali(tab.className, nextSmali)) {
+                            classTree.saveClassDefIfChanged(Smali.assemble(nextSmali, SharedSmaliUtils.ASSEMBLE_OPTIONS, dexVersion), nextSmali);
                             hasChange = true;
                         }
                     } else if (!classTree.isSameAsCachedSmali(tab.className, code)) {
@@ -2763,21 +2772,36 @@ public class DexEditorActivity extends BaseActivity {
                     }
                     String currentSmali = readClassSmaliFromTree(tab.className);
                     JavaPatchBridge.PatchResult res = JavaPatchBridge.applyJavaEditsToSmali(tab.originalContent, code, currentSmali);
-                    if (!res.patched) {
-                        AppExecutors.runOnUiIfAlive(DexEditorActivity.this, () -> {
-                            pd.dismiss();
-                            new MaterialAlertDialogBuilder(DexEditorActivity.this)
-                                    .setTitle("Java Patch Bridge")
-                                    .setMessage(res.failureReason)
-                                    .setPositiveButton("Open Smali", (d, w) -> openClassInSmali(tab.className))
-                                    .setNegativeButton(android.R.string.cancel, null)
-                                    .show();
-                        });
-                        return;
+                    final String updatedSmali;
+                    final String patchedSummary;
+                    final String auditTag;
+                    if (res.patched) {
+                        updatedSmali = res.patchedSmali;
+                        patchedSummary = String.join("\n• ", res.appliedChanges);
+                        auditTag = "JAVA_BRIDGE";
+                    } else {
+                        JavaToSmaliCompiler.CompileResult compiled =
+                                JavaToSmaliCompiler.compileToSmali(DexEditorActivity.this, tab.className, code, dexVersion);
+                        if (!compiled.compiled) {
+                            String msg = compiled.available
+                                    ? "Java compile error:\n\n" + compiled.error
+                                    : res.failureReason + "\n\n" + compiled.error;
+                            AppExecutors.runOnUiIfAlive(DexEditorActivity.this, () -> {
+                                pd.dismiss();
+                                new MaterialAlertDialogBuilder(DexEditorActivity.this)
+                                        .setTitle(compiled.available ? "Java Compiler" : "Java Patch Bridge")
+                                        .setMessage(msg)
+                                        .setPositiveButton("Open Smali", (d, w) -> openClassInSmali(tab.className))
+                                        .setNegativeButton(android.R.string.cancel, null)
+                                        .show();
+                            });
+                            return;
+                        }
+                        updatedSmali = compiled.smali;
+                        patchedSummary = "Compiled Java via ECJ+D8 and saved as Smali";
+                        auditTag = "JAVA_COMPILE_SMALI";
                     }
-                    classTree.saveClassDefIfChanged(Smali.assemble(res.patchedSmali, SharedSmaliUtils.ASSEMBLE_OPTIONS, dexVersion), res.patchedSmali);
-                    final String patchedSummary = String.join("\nâ€¢ ", res.appliedChanges);
-                    final String updatedSmali = res.patchedSmali;
+                    classTree.saveClassDefIfChanged(Smali.assemble(updatedSmali, SharedSmaliUtils.ASSEMBLE_OPTIONS, dexVersion), updatedSmali);
                     AppExecutors.runOnUiIfAlive(DexEditorActivity.this, () -> {
                         pd.dismiss();
                         tab.isModified = false;
@@ -2810,10 +2834,10 @@ public class DexEditorActivity extends BaseActivity {
                         PatchAuditLog.record(
                                 DexEditorActivity.this,
                                 tab.className,
-                                "JAVA_BRIDGE",
-                                "Patched DEX via Java tab (" + tab.title + ")",
+                                auditTag,
+                                "Saved Java edit as Smali (" + tab.title + ")",
                                 patchedSummary);
-                        Extensions.showMessage(DexEditorActivity.this, "Patched DEX via Java:\nâ€¢ " + patchedSummary);
+                        Extensions.showMessage(DexEditorActivity.this, "Saved to Smali:\n• " + patchedSummary);
                         if (onSaved != null) onSaved.run();
                     });
                     return;

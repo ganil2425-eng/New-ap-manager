@@ -257,6 +257,45 @@ public final class OfflineReAiEngine {
     }
 
     /**
+     * Quick loopback-only health check against a local llama.cpp/Ollama OpenAI-compatible server.
+     * Never opens outbound internet connections.
+     */
+    public static String probeLocalLoopbackLlm(String endpointUrl) throws Exception {
+        String urlStr = (endpointUrl == null || endpointUrl.trim().isEmpty())
+                ? DEFAULT_LOCAL_ENDPOINT
+                : endpointUrl.trim();
+        URI uri = new URI(urlStr);
+        String host = uri.getHost();
+        if (host == null || (!"127.0.0.1".equals(host) && !"localhost".equalsIgnoreCase(host) && !"::1".equals(host))) {
+            throw new SecurityException("Offline AI Mode restricts LLM endpoint strictly to loopback (127.0.0.1 / localhost).");
+        }
+        String scheme = uri.getScheme() != null ? uri.getScheme() : "http";
+        int port = uri.getPort();
+        String modelsUrl = scheme + "://" + host + (port > 0 ? ":" + port : "") + "/v1/models";
+        HttpURLConnection conn = (HttpURLConnection) new URL(modelsUrl).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(1500);
+        conn.setReadTimeout(1500);
+        try {
+            int code = conn.getResponseCode();
+            InputStream in = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+            StringBuilder sb = new StringBuilder();
+            if (in != null) {
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null && sb.length() < 1200) sb.append(line).append('\n');
+                }
+            }
+            if (code >= 200 && code < 300) {
+                return "Connected (" + code + ") at " + modelsUrl + "\n" + sb.toString().trim();
+            }
+            return "Server responded with HTTP " + code + " at " + modelsUrl + "\n" + sb.toString().trim();
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    /**
      * Queries a user-hosted loopback GGUF/llama.cpp OpenAI-compatible server on device (127.0.0.1/localhost only).
      * Never opens outbound internet connections.
      */

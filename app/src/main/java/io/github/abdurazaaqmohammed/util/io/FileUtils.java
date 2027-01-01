@@ -371,10 +371,10 @@ public class FileUtils {
      */
     public static void copyFolder(File src, File dest, TransferListener listener) throws IOException {
         if (listener != null) listener.checkpoint();
+        if (isSymlink(src)) return;
         if (src.isDirectory()) {
-            if (!dest.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                dest.mkdir();
+            if (!dest.exists() && !dest.mkdirs()) {
+                throw new IOException("Failed to create directory: " + dest);
             }
             String[] children = src.list();
             if (children == null) return;
@@ -640,7 +640,7 @@ public class FileUtils {
     }
 
     private static void measureInto(File root, int cap, Measure acc) {
-        if (root == null || acc.files >= cap) return;
+        if (root == null || acc.files >= cap || isSymlink(root)) return;
         File[] children = root.listFiles();
         if (children == null || children.length == 0) {
             acc.files += 1;
@@ -651,6 +651,7 @@ public class FileUtils {
         if (root.isDirectory()) acc.dirs += 1;
         for (File child : children) {
             if (acc.files >= cap) break;
+            if (isSymlink(child)) continue;
             if (child.isDirectory()) {
                 measureInto(child, cap, acc);
             } else {
@@ -740,13 +741,13 @@ public class FileUtils {
     }
 
     public static int countFilesForProgress(File root, int cap) {
-        if (root == null) return 0;
-        if (cap <= 0) return 0;
+        if (root == null || cap <= 0 || isSymlink(root)) return 0;
         File[] children = root.listFiles();
         if (children == null || children.length == 0) return 1;
         int total = 0;
         for (File child : children) {
             if (total >= cap) break;
+            if (isSymlink(child)) continue;
             total += child.isDirectory() ? countFilesForProgress(child, cap - total) : 1;
         }
         return total;

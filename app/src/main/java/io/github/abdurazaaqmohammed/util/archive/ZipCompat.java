@@ -404,38 +404,36 @@ public final class ZipCompat {
     public static void extractAll(File zip, File destDir, boolean preserveTime,
                                   TransferControl control) throws IOException {
         String canonicalRoot = destDir.getCanonicalPath();
-        for (Entry e : readCentralDirectory(zip)) {
-            if (control != null) control.checkpoint();
-            File out = new File(destDir, e.name);
-            String canonicalOut = out.getCanonicalPath();
-            if (!canonicalOut.equals(canonicalRoot)
-                    && !canonicalOut.startsWith(canonicalRoot + File.separator)) {
-                throw new IOException("Refusing entry outside destination: " + e.name);
-            }
-            if (e.isDirectory()) {
-                //noinspection ResultOfMethodCallIgnored
-                out.mkdirs();
-                continue;
-            }
-            File parent = out.getParentFile();
-            if (parent != null) //noinspection ResultOfMethodCallIgnored
-                parent.mkdirs();
-            RandomAccessFile raf = new RandomAccessFile(zip, "r");
-            try (InputStream in = openRawEntry(raf, e);
-                 OutputStream os = new BufferedOutputStream(new FileOutputStream(out), COPY_BUFFER)) {
-                byte[] buf = new byte[COPY_BUFFER];
-                int n;
-                while ((n = in.read(buf)) != -1) {
-                    if (control != null) control.checkpoint();
-                    os.write(buf, 0, n);
+        try (RandomAccessFile raf = new RandomAccessFile(zip, "r")) {
+            for (Entry e : readCentralDirectory(zip)) {
+                if (control != null) control.checkpoint();
+                File out = new File(destDir, e.name);
+                String canonicalOut = out.getCanonicalPath();
+                if (!canonicalOut.equals(canonicalRoot)
+                        && !canonicalOut.startsWith(canonicalRoot + File.separator)) {
+                    throw new IOException("Refusing entry outside destination: " + e.name);
                 }
-            } catch (IOException | RuntimeException ex) {
-                closeQuietly(raf);
-                throw ex;
-            }
-            if (preserveTime && e.lastModified > 0) {
-                //noinspection ResultOfMethodCallIgnored
-                out.setLastModified(e.lastModified);
+                if (e.isDirectory()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    out.mkdirs();
+                    continue;
+                }
+                File parent = out.getParentFile();
+                if (parent != null) //noinspection ResultOfMethodCallIgnored
+                    parent.mkdirs();
+                try (InputStream in = openRawEntry(raf, e, false);
+                     OutputStream os = new BufferedOutputStream(new FileOutputStream(out), COPY_BUFFER)) {
+                    byte[] buf = new byte[COPY_BUFFER];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        if (control != null) control.checkpoint();
+                        os.write(buf, 0, n);
+                    }
+                }
+                if (preserveTime && e.lastModified > 0) {
+                    //noinspection ResultOfMethodCallIgnored
+                    out.setLastModified(e.lastModified);
+                }
             }
         }
     }
@@ -465,6 +463,10 @@ public final class ZipCompat {
     }
 
     private static InputStream openRawEntry(RandomAccessFile raf, Entry e) throws IOException {
+        return openRawEntry(raf, e, true);
+    }
+
+    private static InputStream openRawEntry(RandomAccessFile raf, Entry e, boolean closeRaf) throws IOException {
         if (e.encrypted) throw new IOException("Encrypted entries need a password: " + e.name);
         byte[] local = new byte[30];
         raf.seek(e.localOffset);
@@ -472,7 +474,7 @@ public final class ZipCompat {
         if (u4(local, 0) != SIG_LOCAL)
             throw new IOException("Bad local header for entry: " + e.name);
         long dataStart = e.localOffset + 30L + u2(local, 26) + u2(local, 28);
-        InputStream raw = new RegionInputStream(raf, dataStart, e.compressedSize);
+        InputStream raw = new RegionInputStream(raf, dataStart, e.compressedSize, closeRaf);
         return decompress(raw, e.method, e.name);
     }
 
@@ -504,7 +506,8 @@ public final class ZipCompat {
         byte[] header = new byte[13];
         if (readFully(raw, header, 0, 4) < 4)
             throw new IOException("Truncated LZMA entry header");
-        readFully(raw, header, 0, 5);
+        if (readFully(raw, header, 0, 5) < 5)
+            throw new IOException("Truncated LZMA entry properties");
         System.arraycopy(LZMA_SIZE_UNKNOWN, 0, header, 5, 8);
         return new LZMACompressorInputStream(
                 new SequenceInputStream(new ByteArrayInputStream(header), raw));
@@ -694,11 +697,14 @@ public final class ZipCompat {
             int size = u2(extra, p + 2);
             if (size < 0 || p + 4 + size > extra.length) break;
             if (id == EXTRA_UNICODE_PATH && size >= 5) {
-                long crc = u4(extra, p + 4);
-                if (crc == nameCrc) {
-                    byte[] name = new byte[size - 4];
-                    System.arraycopy(extra, p + 8, name, 0, size - 4);
-                    return name;
+                int version = extra[p + 4] & 0xFF;
+                if (version == 1) {
+                    long crc = u4(extra, p + 5);
+                    if (crc == nameCrc) {
+                        byte[] name = new byte[size - 5];
+                        System.arraycopy(extra, p + 9, name, 0, size - 5);
+                        return name;
+                    }
                 }
             }
             p += 4 + size;
@@ -804,16 +810,23 @@ public final class ZipCompat {
         private final RandomAccessFile raf;
         private long position;
         private long remaining;
+        private final boolean closeRaf;
 
         RegionInputStream(RandomAccessFile raf, long position, long length) {
+            this(raf, position, length, true);
+        }
+
+        RegionInputStream(RandomAccessFile raf, long position, long length, boolean closeRaf) {
             this.raf = raf;
             this.position = position;
             this.remaining = Math.max(0, length);
+            this.closeRaf = closeRaf;
         }
 
         @Override
         public int read() throws IOException {
             if (remaining <= 0) return -1;
+            raf.seek(position);
             int b = raf.read();
             if (b < 0) return -1;
             position++;
@@ -840,7 +853,7 @@ public final class ZipCompat {
 
         @Override
         public void close() throws IOException {
-            raf.close();
+            if (closeRaf) raf.close();
         }
     }
 }

@@ -97,10 +97,10 @@ public class FileIconLoader {
                 return t;
             });
     private static final Object STATS_LOCK = new Object();
-    private static final SyncCache<Drawable> iconCache = new SyncCache<>(300);
-    private static final SyncCache<Drawable> badgeCache = new SyncCache<>(500);
+    private static final SyncCache<Drawable> iconCache = SyncCache.byteBounded(16 * 1024);
+    private static final SyncCache<Drawable> badgeCache = SyncCache.byteBounded(4 * 1024);
     /** Rendered thumbnails for entries inside archives (images + drawable XMLs). */
-    private static final SyncCache<Drawable> zipThumbCache = new SyncCache<>(400);
+    private static final SyncCache<Drawable> zipThumbCache = SyncCache.byteBounded(12 * 1024);
     private static final SyncCache<String> pkgNameCache = new SyncCache<>(500);
     private static final SyncCache<Long> mtimeCache = new SyncCache<>(400);
     private static final SyncCache<Long> sizeCache = new SyncCache<>(400);
@@ -113,6 +113,23 @@ public class FileIconLoader {
         private final LruCache<String, V> cache;
         SyncCache(int maxEntries) {
             cache = new LruCache<>(maxEntries);
+        }
+        static SyncCache<Drawable> byteBounded(int maxKb) {
+            return new SyncCache<>(new LruCache<String, Drawable>(maxKb) {
+                @Override
+                protected int sizeOf(String key, Drawable value) {
+                    if (value instanceof BitmapDrawable bd) {
+                        Bitmap bm = bd.getBitmap();
+                        if (bm != null) {
+                            return Math.max(1, (bm.getAllocationByteCount() + 1023) / 1024);
+                        }
+                    }
+                    return 1;
+                }
+            });
+        }
+        private SyncCache(LruCache<String, V> cache) {
+            this.cache = cache;
         }
         V get(String key) {
             synchronized (cache) {
@@ -277,7 +294,7 @@ public class FileIconLoader {
         // Ready checks are binder IPC on Shizuku (pingBinder + checkSelfPermission).
         // One loader serves one listing, so decide once rather than on every bind.
         this.elevatedStatsAvailable = elevated
-                || PrivilegeManager.Root.isRootAvailable(context)
+                || PrivilegeManager.Root.isRootAvailableCached(context)
                 || PrivilegeManager.Shizuku.ready();
         ensureCachedIcons(context, context.theme);
         this.loaderThemeVersion = iconThemeVersion;
@@ -485,7 +502,7 @@ public class FileIconLoader {
             int width = options.outWidth;
             int height = options.outHeight;
             int scale = 1;
-            while (width / 2 >= 128 && height / 2 >= 128) {
+            while (width / 2 >= 128 || height / 2 >= 128) {
                 width /= 2;
                 height /= 2;
                 scale *= 2;
@@ -1432,9 +1449,9 @@ public class FileIconLoader {
 
         badgeView.setTag(tag);
         badgeHandler.postDelayed(() -> {
-            if (!tag.equals(badgeView.getTag())) return;
+            if (cancelled || !tag.equals(badgeView.getTag())) return;
             iconLoaderService.execute(() -> {
-                if (!tag.equals(badgeView.getTag())) return;
+                if (cancelled || !tag.equals(badgeView.getTag())) return;
                 try {
                     String targetPkg = pkgNameCache.get(tag);
                     if (targetPkg == null) {

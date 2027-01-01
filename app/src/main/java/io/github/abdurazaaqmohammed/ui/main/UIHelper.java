@@ -302,7 +302,7 @@ public class UIHelper {
         // Drop tail segments from the front until the compressed form fits.
         List<String> middle = new ArrayList<>();
         String tail = full.substring(head.length());
-        String sep = head.endsWith("/") ? "â€¦" : "/â€¦";
+        String sep = head.endsWith("/") ? "…" : "/…";
         while (!tail.isEmpty() && paint.measureText(head + sep + tail) > available) {
             String seg = leadingSegment(tail);
             middle.add(seg);
